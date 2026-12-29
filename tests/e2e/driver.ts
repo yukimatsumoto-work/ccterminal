@@ -87,8 +87,8 @@ export interface Running {
   stop(): Promise<void>;
 }
 
-/** アプリを起動し、画面を操作できる状態にする。 */
-export async function launch(home: Home): Promise<Running> {
+/** アプリを起動し、画面を操作できる状態にする。`application` を省略したときは、開発用のアプリ。 */
+export async function launch(home: Home, application = APP): Promise<Running> {
   const [port, nativePort] = [await freePort(), await freePort()];
   const driver: ChildProcess = spawn(
     join(TOOLS, "bin", "tauri-driver.exe"),
@@ -115,7 +115,7 @@ export async function launch(home: Home): Promise<Running> {
       capabilities: {
         browserName: "wry",
         "wdio:enforceWebDriverClassic": true,
-        "tauri:options": { application: APP },
+        "tauri:options": { application },
       } as WebdriverIO.Capabilities,
     });
     return {
