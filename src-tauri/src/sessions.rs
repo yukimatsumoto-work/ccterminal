@@ -2,8 +2,8 @@
 
 use crate::claude::{self, Agent, Claude, Start};
 use crate::contract::{
-    self, Closed, Error, LoadResult, Mode, OpenNotice, OpenResult, OpenSavedSession, Opened,
-    SaveFailed, SavedProject, SessionState, StartSession, Started, Target, Workspace,
+    self, Closed, Error, HistoryItem, LoadResult, Mode, OpenNotice, OpenResult, OpenSavedSession,
+    Opened, SaveFailed, SavedProject, SessionState, StartSession, Started, Target, Workspace,
 };
 use crate::flow::Flow;
 use crate::folder::{self, FolderError};
@@ -22,6 +22,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 use std::thread;
 use std::time::{Duration, Instant};
+use time::format_description::well_known::Rfc3339;
 use time::OffsetDateTime;
 use uuid::Uuid;
 use windows::Win32::Foundation::CloseHandle;
@@ -700,6 +701,28 @@ impl Sessions {
             self.save();
         }
         items
+    }
+
+    /// フォルダの履歴。このアプリで開いている会話は除く。
+    pub fn history(&self, folder: &Path) -> Vec<HistoryItem> {
+        let mut found = record::history(&self.0.place.records, folder);
+        let data = self.data();
+        let projects = data.settings.projects.iter();
+        let open: Vec<_> = projects.flat_map(|project| &project.sessions).collect();
+        found.retain(|item| !open.iter().any(|s| s.conversation_id == item.id));
+        let closed = &data.settings.closed_sessions;
+        let items = found.into_iter().map(|item| {
+            // このアプリで閉じた会話は、このアプリでの名前で表示する
+            let row = closed.iter().find(|row| row.conversation_id == item.id);
+            let name = row.map(|row| row.name.clone()).or(item.name);
+            HistoryItem {
+                conversation_id: item.id,
+                last_prompt: item.last_prompt.filter(|_| name.is_none()),
+                name,
+                last_used: item.last_used.format(&Rfc3339).unwrap_or_default(),
+            }
+        });
+        items.collect()
     }
 
     /// CLI を停止し、管理から外す。この後は、画面にも Windows にも知らせない。

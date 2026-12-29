@@ -34,6 +34,13 @@ export interface ClosedSession {
   project_path: string;
   closed_at: string;
 }
+/** 履歴の1件。`last_prompt` は、名前がないときだけある。 */
+export interface HistoryItem {
+  conversation_id: string;
+  name: string | null;
+  last_prompt: string | null;
+  last_used: string;
+}
 export interface Entry {
   name: string;
   is_folder: boolean;
@@ -129,6 +136,8 @@ export const resizeSession = (tab_id: number, cols: number, rows: number) =>
 export const closeSession = (tab_id: number) => invoke<{ listed: boolean }>("close_session", { tab_id });
 export const saveLayout = (projects: SavedProject[]) => invoke<void>("save_layout", { projects });
 export const listClosedSessions = () => invoke<{ items: ClosedSession[] }>("list_closed_sessions");
+export const listHistory = (project_path: string) =>
+  invoke<{ items: HistoryItem[] }>("list_history", { project_path });
 export const listFolder = (request: ListFolder) => invoke<{ entries: Entry[] }>("list_folder", { ...request });
 export const watchFolders = (project_path: string, folders: string[]) =>
   invoke<void>("watch_folders", { project_path, folders });

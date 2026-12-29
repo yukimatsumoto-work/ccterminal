@@ -27,6 +27,12 @@
       "project_path": "string",
       "closed_at": "string"
     },
+    "history_item": {
+      "conversation_id": "string",
+      "name": "string?",
+      "last_prompt": "string?",
+      "last_used": "string"
+    },
     "entry": { "name": "string", "is_folder": "boolean", "hidden": "boolean" }
   },
   "errors": [
@@ -100,6 +106,11 @@
       "errors": ["save_failed"]
     },
     "list_closed_sessions": { "request": {}, "response": { "items": "closed_session[]" }, "errors": [] },
+    "list_history": {
+      "request": { "project_path": "string" },
+      "response": { "items": "history_item[]" },
+      "errors": []
+    },
     "list_folder": {
       "request": { "project_path": "string", "relative_path": "string", "show_hidden": "boolean" },
       "response": { "entries": "entry[]" },

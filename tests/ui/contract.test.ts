@@ -82,6 +82,17 @@ const calls: Record<string, { call: () => Promise<unknown>; responses: unknown[]
       },
     ] satisfies { items: ipc.ClosedSession[] }[],
   },
+  list_history: {
+    call: () => ipc.listHistory("C:\\work"),
+    responses: [
+      {
+        items: [
+          { conversation_id: "番号", name: "名前", last_prompt: null, last_used: "2026-12-29T00:30:00Z" },
+          { conversation_id: "番号", name: null, last_prompt: "指示", last_used: "2026-12-29T00:30:00Z" },
+        ],
+      },
+    ] satisfies { items: ipc.HistoryItem[] }[],
+  },
   list_folder: {
     call: () => ipc.listFolder({ project_path: "C:\\work", relative_path: "", show_hidden: false }),
     responses: [{ entries: [{ name: "名前", is_folder: true, hidden: false }] }] satisfies { entries: ipc.Entry[] }[],

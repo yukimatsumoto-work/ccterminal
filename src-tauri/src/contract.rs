@@ -88,6 +88,13 @@ items! {
     /// 画面から保存する分。フォルダのパスは、Rust 側の値を使う。
     SavedProject { name: String, active: bool, sessions: Vec<Session>, layout: Layout }
     Entry { name: String, is_folder: bool, hidden: bool }
+    /// 履歴の1件。`last_prompt` は、名前がないときだけ入れる。
+    HistoryItem {
+        conversation_id: String,
+        name: Option<String>,
+        last_prompt: Option<String>,
+        last_used: String,
+    }
 
     // 命令の引数
     CheckFolder { path: PathBuf }
@@ -97,6 +104,7 @@ items! {
     WriteInput { tab_id: u32, data: String }
     ResizeSession { tab_id: u32, cols: u16, rows: u16 }
     SaveLayout { projects: Vec<SavedProject> }
+    ListHistory { project_path: PathBuf }
     ListFolder { project_path: PathBuf, relative_path: String, show_hidden: bool }
     WatchFolders { project_path: PathBuf, folders: Vec<String> }
     OpenPath { project_path: PathBuf, relative_path: String }
@@ -117,6 +125,7 @@ items! {
     }
     Closed { listed: bool }
     ClosedSessions { items: Vec<ClosedSession> }
+    History { items: Vec<HistoryItem> }
     Folder { entries: Vec<Entry> }
 
     // 知らせ

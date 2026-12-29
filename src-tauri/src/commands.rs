@@ -2,9 +2,9 @@
 
 use crate::claude::Claude;
 use crate::contract::{
-    CheckFolder, Closed, ClosedSessions, Entry, Error, Folder, FolderChanged, ListFolder, OpenPath,
-    OpenSavedSession, Opened, PickedFolder, ResizeSession, SaveLayout, StartSession, Started, Tab,
-    WatchFolders, Workspace, WriteInput,
+    CheckFolder, Closed, ClosedSessions, Entry, Error, Folder, FolderChanged, History, ListFolder,
+    ListHistory, OpenPath, OpenSavedSession, Opened, PickedFolder, ResizeSession, SaveLayout,
+    StartSession, Started, Tab, WatchFolders, Workspace, WriteInput,
 };
 use crate::folder::{self, FolderError, OpenError};
 use crate::notify::{self, Message};
@@ -156,6 +156,13 @@ pub fn close_session(sessions: State<Sessions>, args: Args<Tab>) -> Closed {
 pub fn list_closed_sessions(sessions: State<Sessions>) -> ClosedSessions {
     ClosedSessions {
         items: sessions.closed_sessions(),
+    }
+}
+
+#[tauri::command(async)]
+pub fn list_history(sessions: State<Sessions>, args: Args<ListHistory>) -> History {
+    History {
+        items: sessions.history(&args.0.project_path),
     }
 }
 

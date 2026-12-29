@@ -111,6 +111,8 @@ fn types_match_contract() {
     checker.check::<Closed>("/commands/close_session/response");
     checker.check::<SaveLayout>("/commands/save_layout/request");
     checker.check::<ClosedSessions>("/commands/list_closed_sessions/response");
+    checker.check::<ListHistory>("/commands/list_history/request");
+    checker.check::<History>("/commands/list_history/response");
     checker.check::<ListFolder>("/commands/list_folder/request");
     checker.check::<Folder>("/commands/list_folder/response");
     checker.check::<WatchFolders>("/commands/watch_folders/request");
@@ -189,7 +191,7 @@ fn registered_commands_match() {
         .filter(|name| !name.is_empty())
         .map(|name| name.strip_prefix("commands::").unwrap().to_owned())
         .collect();
-    assert_eq!(registered.len(), 16);
+    assert_eq!(registered.len(), 17);
     let contract = contract();
     let listed: BTreeSet<_> = contract["commands"]
         .as_object()

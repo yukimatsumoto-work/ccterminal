@@ -43,6 +43,7 @@ pub fn run() {
             commands::resize_session,
             commands::close_session,
             commands::list_closed_sessions,
+            commands::list_history,
             commands::exit_app,
             commands::pick_folder,
             commands::check_folder,
