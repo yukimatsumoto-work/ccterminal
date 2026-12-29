@@ -8,9 +8,9 @@ use crate::contract::{
 use crate::flow::Flow;
 use crate::folder::{self, FolderError};
 use crate::model;
-use crate::osc::Notice;
+use crate::osc::{Notice, Reported};
 use crate::pty::{Launch, Pty, Sink, Size};
-use crate::record;
+use crate::record::{self, Record};
 use crate::resume::{self, Decision, Situation, Source};
 use crate::status::{Outcome, Status};
 use crate::store::{Layout, Loaded, Project, Session, Settings, Store};
@@ -73,6 +73,17 @@ struct Inner {
     save_failed: Mutex<bool>,
     /// 起動時の復元で1回だけ確認した、状態の知らせへの対応と、動作中の一覧。
     startup: OnceLock<(bool, Vec<Agent>)>,
+    /// 動作中の一覧の確認は、同時に1件だけ。
+    asking: Mutex<()>,
+    follow: Mutex<Follow>,
+}
+
+/// 応答の完了ごとの、会話の番号の確認の予定。
+#[derive(Default)]
+struct Follow {
+    running: bool,
+    /// 確認の間に、次の依頼が来た。
+    again: bool,
 }
 
 #[derive(Default)]
@@ -209,6 +220,9 @@ impl Sink for Link {
     fn notice(&self, notice: Notice) {
         self.heard.store(true, Ordering::Relaxed);
         self.update(|status| status.on_notice(notice));
+        if notice == Notice::State(Reported::Done) {
+            self.sessions.follow();
+        }
     }
 
     fn output(&self, bytes: &[u8]) {
@@ -258,6 +272,8 @@ impl Sessions {
             data: Mutex::default(),
             save_failed: Mutex::default(),
             startup: OnceLock::new(),
+            asking: Mutex::default(),
+            follow: Mutex::default(),
         }))
     }
 
@@ -367,8 +383,7 @@ impl Sessions {
             }
             Decision::Resume { retry_new: retry } => {
                 retry_new = retry;
-                has_conversation =
-                    saved.has_conversation || situation.record == record::Record::Found;
+                has_conversation = saved.has_conversation || situation.record == Record::Found;
                 let id = saved.id.clone();
                 (Mode::Resumed, Start::Resume { id })
             }
@@ -522,6 +537,83 @@ impl Sessions {
             // 直前に終了したときだけ失敗する
             let _ = pty.resize(size);
         }
+    }
+
+    /// 会話の番号を、別のスレッドで確認する。待つ間に来た依頼は、次の1回にまとめる。
+    fn follow(&self) {
+        let mut follow = self.0.follow.lock().unwrap();
+        follow.again = true;
+        if follow.running {
+            return;
+        }
+        follow.running = true;
+        let sessions = self.clone();
+        thread::spawn(move || loop {
+            {
+                let mut follow = sessions.0.follow.lock().unwrap();
+                if !follow.again {
+                    follow.running = false;
+                    return;
+                }
+                follow.again = false;
+            }
+            if sessions.refresh() {
+                sessions.save();
+            }
+        });
+    }
+
+    /// 動作中のセッションの、会話の番号と会話の有無を最新にする。変わったときは true。
+    fn refresh(&self) -> bool {
+        let _one = self.0.asking.lock().unwrap();
+        let live: Vec<_> = {
+            let data = self.data();
+            let list = data.live.iter();
+            list.map(|(tab, live)| (*tab, live.clone())).collect()
+        };
+        let alive = live.into_iter().filter_map(|(tab_id, live)| {
+            let running = live.running.lock().unwrap();
+            let pid = running.pty.as_ref()?.pid()?;
+            running.status.alive().then_some((tab_id, pid))
+        });
+        let alive: Vec<_> = alive.collect();
+        if alive.is_empty() {
+            return false;
+        }
+        // 一覧を使えないときは、番号をそのままにして、会話の有無だけを確認する
+        let claude = (self.0.place.claude)();
+        let agents = claude
+            .and_then(|claude| claude.agents())
+            .unwrap_or_default();
+        let mut changed = false;
+        for (tab_id, pid) in alive {
+            let found = agents.iter().find(|agent| agent.pid == pid);
+            changed |= self.follow_one(tab_id, found.map(|agent| agent.id.as_str()));
+        }
+        changed
+    }
+
+    fn follow_one(&self, tab_id: u32, found: Option<&str>) -> bool {
+        let Some(now) = self.data().tabs.get(&tab_id).cloned() else {
+            return false;
+        };
+        let usable = |id: &&str| id.len() == 36 && Uuid::try_parse(id).is_ok();
+        let id = found.filter(usable).unwrap_or(&now).to_owned();
+        let recorded = record::find(&self.0.place.records, &id) == Record::Found;
+        let mut data = self.data();
+        // 確認の間に閉じたか番号が変わったとき、ほかのタブと同じ会話になるときは、変えない
+        if data.tabs.get(&tab_id) != Some(&now) || data.tab_of(&id).is_some_and(|t| t != tab_id) {
+            return false;
+        }
+        let Some((_, session)) = data.find(tab_id) else {
+            return false;
+        };
+        let has_conversation = recorded || (id == now && session.has_conversation);
+        if id == now && has_conversation == session.has_conversation {
+            return false;
+        }
+        data.replace(tab_id, id, None, has_conversation);
+        true
     }
 
     /// CLI を停止し、管理から外す。この後は、画面にも Windows にも知らせない。
