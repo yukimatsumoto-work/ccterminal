@@ -97,6 +97,36 @@ test("ctrl_v_pastes", () => {
   expect(sent()).toEqual(["1行目\r2行目"]);
 });
 
+/** 貼り付ける。文字以外を貼り付けるときは、空の文字にする。 */
+function paste(text: string): void {
+  const event = Object.assign(new Event("paste", { bubbles: true, cancelable: true }), {
+    clipboardData: { getData: () => text },
+  });
+  view.terminal.textarea!.dispatchEvent(event);
+}
+
+test("paste_drops_controls", async () => {
+  // 貼り付けの範囲を、印で囲んで送る状態
+  view.output(bytes("\x1b[?2004h"));
+  await shown();
+  const wrapped = (text: string) => `\x1b[200~${text}\x1b[201~`;
+  // 終わりの印を含む文字を貼り付けても、範囲の外には出ない
+  paste("見える文\x1b[201~隠れた指示\r\n");
+  paste("\x9b201~a\x00b\x7fc\u0085d");
+  // 改行、タブ、画像の貼り付けは、そのまま
+  paste("1行目\r\n\t2行目 🗂");
+  paste("");
+  await settled();
+  expect(sent().join("")).toBe(
+    [wrapped("見える文[201~隠れた指示\r"), wrapped("201~abcd"), wrapped("1行目\r\t2行目 🗂"), wrapped("")].join(""),
+  );
+  port.write.mockClear();
+  // 取り除くと何も残らないときは、送らない
+  paste("\x1b");
+  await settled();
+  expect(sent()).toEqual([]);
+});
+
 test("input_keeps_order", async () => {
   const waiting: (() => void)[] = [];
   port.write.mockImplementation(() => new Promise<void>((done) => waiting.push(done)));

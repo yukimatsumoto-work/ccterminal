@@ -39,8 +39,24 @@ if ($LASTEXITCODE -ne 0) { throw 'ライセンス表示が古い' }
 if ($text -notmatch '(?m)^\s*!define INSTALLMODE "currentUser"') { throw '利用者別のインストールではない' }
 Write-Output '利用者別のインストール: 設定あり'
 
-# 3. 署名なし
+# 3. 実行ファイルに、作成した人のフォルダのパスがない
+$match = [regex]::Match($text, '(?m)^!define MAINBINARYSRCPATH "([^"]+)"')
+if (-not $match.Success) { throw '実行ファイルの場所が分からない' }
+$latin = [Text.Encoding]::GetEncoding(28591)
+$bytes = $latin.GetString([IO.File]::ReadAllBytes($match.Groups[1].Value))
+$user = $env:USERPROFILE -replace '^[A-Za-z]:', ''
+foreach ($path in $user, $user.Replace('\', '/'), $user.Replace('\', '\\')) {
+    foreach ($encoding in [Text.Encoding]::UTF8, [Text.Encoding]::Unicode) {
+        if ($bytes.IndexOf($latin.GetString($encoding.GetBytes($path)), [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+            throw '実行ファイルに、作成した人のフォルダのパスがある。scripts/build-release.ps1 で作成する'
+        }
+    }
+}
+Write-Output '作成した人のフォルダのパス: なし'
+
+# 4. 署名なし。受け取った人が本物かどうかを確かめられるように、照合用の値を表示する
 $sign = (Get-AuthenticodeSignature -LiteralPath $setup).Status
 if ($sign -ne 'NotSigned') { throw "署名の状態が想定と違う: $sign" }
 $size = [math]::Round((Get-Item -LiteralPath $setup).Length / 1MB, 1)
 Write-Output "署名なし、大きさ $size MB: $name"
+Write-Output "照合用の値（SHA-256）: $((Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash)"

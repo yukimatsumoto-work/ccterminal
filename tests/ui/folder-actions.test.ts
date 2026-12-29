@@ -13,13 +13,13 @@ let host: HTMLElement;
 let workspace: Workspace;
 let panel: FolderPanel;
 let opened: [string, string][];
-let failing: boolean;
+let failing: string | null;
 const input = vi.fn<(tab: number, text: string) => void>();
 
 beforeEach(async () => {
   input.mockClear();
   opened = [];
-  failing = false;
+  failing = null;
   mockIPC((command, args) => {
     const { relative_path } = args as { relative_path: string };
     if (command === "list_folder") {
@@ -27,7 +27,7 @@ beforeEach(async () => {
     }
     if (command.startsWith("open_")) {
       opened.push([command, relative_path]);
-      if (failing) throw "open_failed";
+      if (failing) throw failing;
     }
     return null;
   });
@@ -102,10 +102,21 @@ test("open_targets", async () => {
     ["open_with_default_app", "資料 一式/要件 メモ.md"],
   ]);
 
-  failing = true;
+  failing = "open_failed";
   await press(row("README.md"));
   await press(buttons()[1]!);
   expect(reasons()).toEqual(["「README.md」を表示できません。"]);
   await press(row("資料 一式"));
   expect(reasons()).toEqual([]);
+});
+
+test("blocked_file_guides", async () => {
+  failing = "file_blocked";
+  await press(row("README.md"));
+  await press(buttons()[1]!);
+  expect(reasons()).toEqual([
+    "実行できる種類のファイルのため、ここでは開きません。必要なときは、エクスプローラーから開いてください。",
+  ]);
+  // 案内のとおり、エクスプローラーでの表示は使える
+  expect(enabled()[0]).toBe(true);
 });

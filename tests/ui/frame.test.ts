@@ -71,6 +71,22 @@ test("reload_blocked", () => {
   root.removeEventListener("keydown", received);
 });
 
+test("drop_blocked", () => {
+  const drag = (type: string, target: EventTarget = root) => {
+    const dataTransfer = { dropEffect: "copy" };
+    const event = Object.assign(new Event(type, { bubbles: true, cancelable: true }), { dataTransfer });
+    return [target.dispatchEvent(event), dataTransfer.dropEffect];
+  };
+  // false は、ファイルの内容の表示に移る動きを止めたこと
+  expect(drag("dragover")).toEqual([false, "none"]);
+  expect(drag("drop")).toEqual([false, "none"]);
+  // タブの並べ替えなど、受け取る部品の動きは変えない
+  const receiver = root.appendChild(document.createElement("div"));
+  receiver.addEventListener("dragover", (event) => event.preventDefault());
+  expect(drag("dragover", receiver)).toEqual([false, "copy"]);
+  receiver.remove();
+});
+
 test("mark_has_label", () => {
   const element = mark("waiting");
   expect([element.textContent, element.getAttribute("aria-label")]).toEqual(["！", "入力待ち"]);

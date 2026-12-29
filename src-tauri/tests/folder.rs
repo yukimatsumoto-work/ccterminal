@@ -1,4 +1,4 @@
-use ccterminal_lib::folder::{check, list, resolve, FolderError};
+use ccterminal_lib::folder::{check, list, open, resolve, FolderError, OpenError};
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -134,4 +134,60 @@ fn hidden_rules() {
             ("普通.txt", false)
         ]
     );
+}
+
+#[test]
+fn programs_not_opened() {
+    let root = TempDir::new().unwrap();
+    let put = |name: &str| fs::write(root.path().join(name), "").unwrap();
+    let blocked = [
+        "a.exe",
+        "a.cmd",
+        "B.BAT",
+        "a.ps1",
+        "a.js",
+        "a.vbs",
+        "a.lnk",
+        "a.url",
+        "a.msi",
+        "a.reg",
+        // Windows の判定に含まれない種類
+        "a.py",
+        "A.Jar",
+        "a.sh",
+        "a.msix",
+        "a.appinstaller", // 名前が種類だけのもの
+        ".bat",
+    ];
+    let opened = [
+        "a.txt",
+        "a.md",
+        "a.pdf",
+        "a.png",
+        "a.xlsx",
+        "a.docx",
+        "a.html",
+        "a.ts",
+        "a.json",
+        "bat",
+        "exe.txt",
+        ".gitignore",
+        "LICENSE",
+    ];
+    for name in blocked.iter().chain(&opened) {
+        put(name);
+    }
+    let result = |name: &str| open(root.path(), name, false, |_| true);
+    // Windows は、末尾の点と空白を除いた名前のファイルを開く
+    for name in blocked.iter().chain(&["B.BAT.", "a.exe ", "a.cmd. ."]) {
+        assert_eq!(result(name), Err(OpenError::Blocked), "{name:?}");
+    }
+    for name in opened {
+        assert_eq!(result(name), Ok(()), "{name:?}");
+    }
+
+    // 種類のない名前では、隣にある同じ名前のプログラムが動く
+    put("LICENSE.cmd");
+    assert_eq!(result("LICENSE"), Err(OpenError::Blocked));
+    assert_eq!(result("a.txt"), Ok(()));
 }

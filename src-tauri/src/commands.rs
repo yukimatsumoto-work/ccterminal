@@ -234,6 +234,7 @@ fn open(target: &OpenPath, is_folder: bool) -> Result<(), Error> {
         OpenError::Folder(FolderError::Outside) => Error::OutsideProject,
         OpenError::Folder(FolderError::NotFound) if is_folder => Error::FolderNotFound,
         OpenError::Folder(FolderError::NotFound) => Error::FileNotFound,
+        OpenError::Blocked => Error::FileBlocked,
         OpenError::Folder(FolderError::Denied) | OpenError::Failed => Error::OpenFailed,
     })
 }

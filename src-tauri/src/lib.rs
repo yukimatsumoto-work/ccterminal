@@ -17,7 +17,8 @@ pub mod status;
 pub mod store;
 pub mod watch;
 
-use tauri::Manager;
+use tauri::plugin::{Builder as PluginBuilder, TauriPlugin};
+use tauri::{Manager, Url, Wry};
 
 /// アプリを起動し、終了まで待つ。
 pub fn run() {
@@ -26,6 +27,7 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             commands::show_window(app);
         }))
+        .plugin(stay_in_app())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
@@ -54,4 +56,20 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("アプリの起動に失敗");
+}
+
+/// アプリの画面以外への移動を防ぐ。移動すると、作業中の画面が消えるため。
+fn stay_in_app() -> TauriPlugin<Wry> {
+    PluginBuilder::new("stay-in-app")
+        .on_navigation(|_, url| is_app_page(url))
+        .build()
+}
+
+fn is_app_page(url: &Url) -> bool {
+    let page = if tauri::is_dev() {
+        "http://localhost:5173"
+    } else {
+        "http://tauri.localhost"
+    };
+    url.origin().ascii_serialization() == page
 }

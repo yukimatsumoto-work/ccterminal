@@ -1,4 +1,6 @@
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { createHome, type Home, launch, type Running } from "./driver";
@@ -210,4 +212,44 @@ test("split_keeps_bottom", async () => {
   await app.browser.pause(500);
   const at = (await texts(".pane-h > span:not(.st, .mark)")).indexOf(name);
   expect((await texts(SCREENS))[at]).toContain("受信: 会話25");
+});
+
+test("programs_not_opened", async () => {
+  // 動いたときに、印のファイルを作る。種類のない名前では、隣の同じ名前のプログラムが動く
+  const mark = join(folder, "ran.txt");
+  for (const name of ["確認.cmd", "手順.cmd"]) writeFileSync(join(folder, name), '@echo 1> "%~dp0ran.txt"\r\n');
+  writeFileSync(join(folder, "手順"), "");
+  await click(".sub .right .btn:nth-child(2)");
+  const ran: string[] = [];
+  for (const name of ["確認.cmd", "手順"]) {
+    await until(".tree [data-path]", (found) => found.some((row) => row.endsWith(name)));
+    await click(`.tree [data-path="${name}"]`);
+    await until(".acts .sel", ([text]) => text === `選択中：${name}`);
+    await click(".acts .btn:nth-of-type(2)");
+    await app.browser.pause(1500);
+    if (existsSync(mark)) {
+      ran.push(name);
+      rmSync(mark);
+    }
+  }
+  expect(ran).toEqual([]);
+  await until(".acts .why", (found) => found.some((text) => text.startsWith("実行できる種類のファイル")));
+});
+
+test("stays_in_app", async () => {
+  // 移動先への要求は、止める前に WebView2 が送ることがある。画面が残ることだけを確かめる
+  const server = createServer((_, response) => response.end("外のページ"));
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  try {
+    const { port } = server.address() as AddressInfo;
+    const [address, tabs] = [await app.browser.getUrl(), await texts(TABS)];
+    expect(tabs.length).toBeGreaterThan(0);
+    await app.browser.execute((url) => void location.assign(url), `http://127.0.0.1:${port}/`);
+    await app.browser.pause(1500);
+    expect(await app.browser.getUrl()).toBe(address);
+    expect(await texts(TABS)).toEqual(tabs);
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
 });

@@ -32,6 +32,7 @@ names!(
         OutsideProject,
         OpenFailed,
         FileNotFound,
+        FileBlocked,
     }
 );
 names!(LoadResult { Ok, None, Broken });

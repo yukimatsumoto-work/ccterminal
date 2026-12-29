@@ -215,11 +215,11 @@ export class FolderPanel {
     const { project } = this;
     const { selected } = this.state;
     if (!project || selected === null) return;
-    const failed = await run(selected, project.path).then(
-      () => false,
-      () => true,
+    this.problem.textContent = await run(selected, project.path).then(
+      () => "",
+      (error) =>
+        ipc.errorKind(error) === "file_blocked" ? FOLDER.blocked : `「${selected}」を表示できません。`,
     );
-    this.problem.textContent = failed ? `「${selected}」を表示できません。` : "";
     this.update();
   }
 
