@@ -10,7 +10,7 @@ use crate::folder::{self, FolderError};
 use crate::model;
 use crate::osc::Notice;
 use crate::pty::{Launch, Pty, Sink, Size};
-use crate::status::Status;
+use crate::status::{Outcome, Status};
 use crate::store::{Layout, Loaded, Project, Session, Settings, Store};
 use std::collections::BTreeMap;
 use std::io;
@@ -103,11 +103,57 @@ struct Opening {
 
 /// 擬似端末からの受け取り口。
 struct Link {
+    sessions: Sessions,
+    tab_id: u32,
     live: Arc<Live>,
 }
 
+impl Link {
+    /// 状態を更新し、変わったときだけ画面に知らせる。
+    fn update(&self, change: impl FnOnce(&mut Status) -> Outcome) {
+        // 知らせの順番を守るため、送り終わるまでロックを持つ
+        let mut running = self.live.running.lock().unwrap();
+        let outcome = change(&mut running.status);
+        let Some((project, session)) = self.names() else {
+            return;
+        };
+        let status = &running.status;
+        let screen = &self.sessions.0.screen;
+        if outcome.changed {
+            let (state, reason) = contract::state(status.state());
+            screen(Event::SessionState(SessionState {
+                tab_id: self.tab_id,
+                state,
+                alive: status.alive(),
+                reason,
+            }));
+        }
+        if outcome.notify {
+            screen(Event::Notice {
+                tab_id: self.tab_id,
+                project,
+                session,
+                state: status.state().label(),
+            });
+        }
+    }
+
+    /// プロジェクトとセッションの名前。閉じた後と、開き直した後の古い CLI では `None`。
+    fn names(&self) -> Option<(String, String)> {
+        let data = self.sessions.data();
+        let live = data.live.get(&self.tab_id)?;
+        if !Arc::ptr_eq(live, &self.live) {
+            return None;
+        }
+        let (project, session) = data.find(self.tab_id)?;
+        Some((project.name.clone(), session.name.clone()))
+    }
+}
+
 impl Sink for Link {
-    fn notice(&self, _notice: Notice) {}
+    fn notice(&self, notice: Notice) {
+        self.update(|status| status.on_notice(notice));
+    }
 
     fn output(&self, bytes: &[u8]) {
         self.live.flow.push(bytes);
@@ -115,7 +161,7 @@ impl Sink for Link {
 
     fn exited(&self, code: u32) {
         self.live.flow.finish();
-        self.live.running.lock().unwrap().status.on_exit(code);
+        self.update(|status| status.on_exit(code));
     }
 }
 
@@ -234,8 +280,12 @@ impl Sessions {
             size,
             notice_limit: NOTICE_LIMIT,
         };
-        let link = Arc::new(Link { live: live.clone() });
-        let pty = Pty::spawn(launch, link).map_err(|_| Error::SpawnFailed)?;
+        let link = Arc::new(Link {
+            sessions: self.clone(),
+            tab_id,
+            live: live.clone(),
+        });
+        let pty = Pty::spawn(launch, link.clone()).map_err(|_| Error::SpawnFailed)?;
         running.pty = Some(Arc::new(pty));
 
         let sending = live.clone();
@@ -243,6 +293,11 @@ impl Sessions {
             while let Some(bytes) = sending.flow.next() {
                 output(bytes);
             }
+        });
+        let wait = self.0.place.query_wait;
+        thread::spawn(move || {
+            thread::sleep(wait);
+            link.update(Status::on_timeout);
         });
         let mut data = self.data();
         let name = register(&mut data, tab_id);
@@ -275,6 +330,23 @@ impl Sessions {
         if let Some(pty) = self.pty(tab_id) {
             // 直前に終了したときだけ失敗する
             let _ = pty.resize(size);
+        }
+    }
+
+    /// CLI を停止し、管理から外す。この後は、画面にも Windows にも知らせない。
+    pub fn stop(&self, tab_id: u32) {
+        let Some(live) = self.data().live.remove(&tab_id) else {
+            return;
+        };
+        let pty = {
+            let mut running = live.running.lock().unwrap();
+            running.status.on_closing();
+            running.pty.take()
+        };
+        // 表示の完了が届かなくても、CLI の終了を受け取れるようにする
+        live.flow.discard();
+        if let Some(pty) = pty {
+            pty.kill();
         }
     }
 
@@ -369,6 +441,15 @@ impl Data {
     fn tab_of(&self, id: &str) -> Option<u32> {
         let mut tabs = self.tabs.iter();
         tabs.find(|(_, known)| *known == id).map(|(tab, _)| *tab)
+    }
+
+    fn find(&self, tab_id: u32) -> Option<(&Project, &Session)> {
+        let id = self.tabs.get(&tab_id)?;
+        self.settings.projects.iter().find_map(|project| {
+            let mut sessions = project.sessions.iter();
+            let session = sessions.find(|session| session.conversation_id == *id)?;
+            Some((project, session))
+        })
     }
 
     fn view(&self) -> Vec<contract::Project> {

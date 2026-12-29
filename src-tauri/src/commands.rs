@@ -4,11 +4,13 @@ use crate::claude::Claude;
 use crate::contract::{
     Error, ResizeSession, SaveLayout, StartSession, Started, Tab, Workspace, WriteInput,
 };
+use crate::notify::{self, Message};
 use crate::pty::Size;
 use crate::sessions::{Event, Output, Place, Sessions, QUERY_WAIT};
 use serde::de::DeserializeOwned;
 use std::env;
 use std::path::PathBuf;
+use std::thread;
 use tauri::ipc::{Channel, CommandArg, CommandItem, InvokeBody, InvokeError, Response};
 use tauri::{AppHandle, Emitter, Runtime, State};
 
@@ -44,7 +46,25 @@ fn send<R: Runtime>(app: &AppHandle<R>, event: Event) {
     let _ = match event {
         Event::SessionState(item) => app.emit("session_state", item),
         Event::SaveFailed(item) => app.emit("save_failed", item),
-        Event::Notice { .. } => Ok(()),
+        Event::Notice {
+            tab_id: _,
+            project,
+            session,
+            state,
+        } => {
+            let app_id = app.config().identifier.clone();
+            // Windows の応答を待つ間も、出力の読み取りを止めない
+            thread::spawn(move || {
+                let message = Message {
+                    project: &project,
+                    session: &session,
+                    state,
+                };
+                // 通知を使えなくても、状態は画面で分かる
+                let _ = notify::show(&app_id, &message, || {});
+            });
+            Ok(())
+        }
     };
 }
 
