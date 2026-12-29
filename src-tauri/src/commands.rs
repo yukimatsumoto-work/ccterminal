@@ -1,0 +1,56 @@
+//! 画面から呼ばれる命令。引数の受け取りだけを行い、処理は `sessions` などに渡す。
+
+use crate::claude::Claude;
+use crate::contract::{Error, SaveLayout, Workspace};
+use crate::sessions::{Event, Place, Sessions, QUERY_WAIT};
+use serde::de::DeserializeOwned;
+use std::env;
+use std::path::PathBuf;
+use tauri::ipc::{CommandArg, CommandItem, InvokeBody, InvokeError};
+use tauri::{AppHandle, Emitter, Runtime, State};
+
+/// 命令の引数の全体。項目名は `contract/commands.json` のとおり。
+pub struct Args<T>(T);
+
+impl<'de, T: DeserializeOwned, R: Runtime> CommandArg<'de, R> for Args<T> {
+    fn from_command(command: CommandItem<'de, R>) -> Result<Self, InvokeError> {
+        match command.message.payload() {
+            InvokeBody::Json(value) => T::deserialize(value)
+                .map(Args)
+                .map_err(|error| InvokeError::from(error.to_string())),
+            InvokeBody::Raw(_) => Err(InvokeError::from("引数の形式が違う")),
+        }
+    }
+}
+
+/// 利用者のフォルダを使う、セッションの管理。
+pub fn sessions<R: Runtime>(app: AppHandle<R>) -> Sessions {
+    let folder = |name| PathBuf::from(env::var_os(name).expect("利用者のフォルダが不明"));
+    let home = folder("USERPROFILE");
+    let place = Place {
+        settings: folder("APPDATA").join("ccterminal"),
+        records: home.join(r".claude\projects"),
+        claude: Box::new(move || Claude::find(env::var_os("PATH").as_deref(), Some(&home))),
+        query_wait: QUERY_WAIT,
+    };
+    Sessions::new(place, Box::new(move |event| send(&app, event)))
+}
+
+fn send<R: Runtime>(app: &AppHandle<R>, event: Event) {
+    // 画面が閉じた後は届かないが、伝える相手もいない
+    let _ = match event {
+        Event::SessionState(item) => app.emit("session_state", item),
+        Event::SaveFailed(item) => app.emit("save_failed", item),
+        Event::Notice { .. } => Ok(()),
+    };
+}
+
+#[tauri::command(async)]
+pub fn load_workspace(sessions: State<Sessions>) -> Workspace {
+    sessions.load()
+}
+
+#[tauri::command(async)]
+pub fn save_layout(sessions: State<Sessions>, args: Args<SaveLayout>) -> Result<(), Error> {
+    sessions.save_layout(args.0.projects)
+}

@@ -1,6 +1,7 @@
 //! ccterminal の Rust 側の処理。
 
 pub mod claude;
+pub mod commands;
 pub mod contract;
 pub mod flow;
 pub mod folder;
@@ -11,12 +12,23 @@ pub mod osc;
 pub mod pty;
 pub mod record;
 pub mod resume;
+pub mod sessions;
 pub mod status;
 pub mod store;
+
+use tauri::Manager;
 
 /// アプリを起動し、終了まで待つ。
 pub fn run() {
     tauri::Builder::default()
+        .setup(|app| {
+            app.manage(commands::sessions(app.handle().clone()));
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::load_workspace,
+            commands::save_layout,
+        ])
         .run(tauri::generate_context!())
         .expect("アプリの起動に失敗");
 }
