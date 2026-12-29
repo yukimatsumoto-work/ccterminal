@@ -1,6 +1,6 @@
 // 実物の Claude Code での確認。利用者の契約を使い、履歴に試験の会話が1件残る。
 //
-// 1回の実行で、実物を2回起動する（開始と再開）。アプリの設定は、試験用の一時フォルダに置く。
+// 実物を起動する回数は、`real_start_and_resume` が2回（開始と再開）、`real_history_resume` が1回。アプリの設定は、試験用の一時フォルダに置く。
 // フォルダの信頼は利用者の判断が必要なため、尋ねられたときは答えずに失敗とする。
 import { mkdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -10,11 +10,13 @@ import { createHome, type Home, launch, type Running } from "./driver";
 const FOLDER = resolve(import.meta.dirname, "../../src-tauri/target/備品貸出 ツール");
 const FIRST = "「はい」とだけ答えて。道具は使わない。";
 const SECOND = "もう一度「はい」とだけ答えて。";
+const THIRD = "最後に「はい」とだけ答えて。";
 
 let home: Home;
 let app: Running;
 
-beforeAll(async () => {
+/** 設定が空の状態でアプリを起動する。 */
+async function prepare(): Promise<void> {
   home = createHome();
   mkdirSync(FOLDER, { recursive: true });
   // 利用者のログインを使う。設定の保存先（APPDATA）は、試験用のまま
@@ -25,7 +27,9 @@ beforeAll(async () => {
     ANTHROPIC_MODEL: "haiku",
   });
   app = await launch(home);
-});
+}
+
+beforeAll(prepare);
 
 afterAll(async () => {
   await app?.stop();
@@ -74,8 +78,8 @@ async function ask(instruction: string): Promise<void> {
 
 const session = () => JSON.parse(readFileSync(join(home.settings, "settings.json"), "utf8")).projects[0].sessions[0];
 
-test("real_start_and_resume", async () => {
-  // 開始。フォルダ選択の画面は操作できないため、選んだ結果だけを差し替える
+/** 開始画面で、試験のフォルダを選ぶ。Windows の画面は操作できないため、選んだ結果だけを差し替える。 */
+async function choose(): Promise<void> {
   await app.browser.execute((path) => {
     const original = window.fetch;
     window.fetch = (input, init) =>
@@ -88,6 +92,10 @@ test("real_start_and_resume", async () => {
   await until("フォルダの確認", () =>
     app.browser.execute(() => !document.querySelector<HTMLButtonElement>(".go .btn.primary")!.disabled),
   );
+}
+
+test("real_start_and_resume", async () => {
+  await choose();
   await click(".go .btn.primary");
   await ready();
   await ask(FIRST);
@@ -105,6 +113,28 @@ test("real_start_and_resume", async () => {
   expect(session().conversation_id).toBe(conversation_id);
   await ask(SECOND);
   expect(await text(SCREEN)).toContain(SECOND);
+  expect(session().conversation_id).toBe(conversation_id);
+  await click('[aria-label="アプリの終了"]');
+  await app.browser.pause(3000);
+});
+
+// 前の試験の会話を使う。設定が空のアプリからは、ほかのターミナルでの会話と同じに見える
+test("real_history_resume", async () => {
+  await app.stop();
+  home.remove();
+  await prepare();
+  await choose();
+  const row = ".clist .cr span:first-child";
+  await until("履歴", async () => (await text(row)) !== "");
+  expect(await text(".start h2")).toBe("このフォルダの履歴");
+  await click(".clist .cr");
+  await until("前の会話の表示", async () => (await text(SCREEN)).includes("「はい」とだけ答えて"));
+  await ready();
+  const { conversation_id, name, has_conversation } = session();
+  expect(has_conversation).toBe(true);
+  expect(name).not.toContain("答えて");
+  await ask(THIRD);
+  expect(await text(SCREEN)).toContain(THIRD);
   expect(session().conversation_id).toBe(conversation_id);
   await click('[aria-label="アプリの終了"]');
   await app.browser.pause(3000);
