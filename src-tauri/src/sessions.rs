@@ -1,24 +1,27 @@
 //! プロジェクトとセッションの管理。画面の命令の処理の本体。
 
-use crate::claude::{self, Claude, Start};
+use crate::claude::{self, Agent, Claude, Start};
 use crate::contract::{
-    self, Error, LoadResult, SaveFailed, SavedProject, SessionState, StartSession, Started,
-    Workspace,
+    self, Error, LoadResult, Mode, OpenNotice, OpenResult, OpenSavedSession, Opened, SaveFailed,
+    SavedProject, SessionState, StartSession, Started, Target, Workspace,
 };
 use crate::flow::Flow;
 use crate::folder::{self, FolderError};
 use crate::model;
 use crate::osc::Notice;
 use crate::pty::{Launch, Pty, Sink, Size};
+use crate::record;
+use crate::resume::{self, Decision, Situation, Source};
 use crate::status::{Outcome, Status};
 use crate::store::{Layout, Loaded, Project, Session, Settings, Store};
 use std::collections::BTreeMap;
 use std::io;
 use std::mem;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -68,6 +71,8 @@ struct Inner {
     data: Mutex<Data>,
     /// 直前の保存に失敗したか。保存は同時に1件だけ。
     save_failed: Mutex<bool>,
+    /// 起動時の復元で1回だけ確認した、状態の知らせへの対応と、動作中の一覧。
+    startup: OnceLock<(bool, Vec<Agent>)>,
 }
 
 #[derive(Default)]
@@ -91,14 +96,30 @@ struct Live {
 struct Running {
     status: Status,
     pty: Option<Arc<Pty>>,
+    size: Size,
 }
 
-/// 起動の内容のうち、CLI によらない部分。
+/// 起動の内容。
 struct Opening {
     tab_id: u32,
+    claude: Claude,
+    /// 状態の知らせに対応する版かどうか。
+    supported: bool,
+    start: Start,
     folder: PathBuf,
     size: Size,
-    output: Output,
+    /// 開始の直後に失敗したとき、新しい会話で1回だけ開始する。
+    retry_new: bool,
+}
+
+/// 再開するセッションの、保存データの内容。
+struct Saved {
+    id: String,
+    name: String,
+    has_conversation: bool,
+    folder: PathBuf,
+    /// 一覧からの再開のときの、閉じた時点のプロジェクト名。
+    project: Option<String>,
 }
 
 /// 擬似端末からの受け取り口。
@@ -106,9 +127,43 @@ struct Link {
     sessions: Sessions,
     tab_id: u32,
     live: Arc<Live>,
+    /// 問い合わせか知らせが届いた。
+    heard: AtomicBool,
+    started: Instant,
+    /// やり直しに使う起動の内容。
+    retry: Mutex<Option<Opening>>,
 }
 
 impl Link {
+    /// 開始の直後に失敗したとき、同じ場所で新しい会話を開始する。開始したときは true。
+    fn start_again(&self, code: u32) -> bool {
+        let Some(mut opening) = self.retry.lock().unwrap().take() else {
+            return false;
+        };
+        let failed_at_start = code != 0
+            && !self.heard.load(Ordering::Relaxed)
+            && self.started.elapsed() < self.sessions.0.place.query_wait;
+        let mut running = self.live.running.lock().unwrap();
+        if !failed_at_start || self.names().is_none() {
+            return false;
+        }
+        let id = Uuid::new_v4().to_string();
+        opening.start = Start::New { id: id.clone() };
+        opening.size = running.size;
+        opening.retry_new = false;
+        if self
+            .sessions
+            .spawn(opening, &self.live, &mut running)
+            .is_err()
+        {
+            return false;
+        }
+        self.sessions.data().replace(self.tab_id, id, None, false);
+        drop(running);
+        self.sessions.save();
+        true
+    }
+
     /// 状態を更新し、変わったときだけ画面に知らせる。
     fn update(&self, change: impl FnOnce(&mut Status) -> Outcome) {
         // 知らせの順番を守るため、送り終わるまでロックを持つ
@@ -152,6 +207,7 @@ impl Link {
 
 impl Sink for Link {
     fn notice(&self, notice: Notice) {
+        self.heard.store(true, Ordering::Relaxed);
         self.update(|status| status.on_notice(notice));
     }
 
@@ -160,8 +216,26 @@ impl Sink for Link {
     }
 
     fn exited(&self, code: u32) {
+        if self.start_again(code) {
+            return;
+        }
         self.live.flow.finish();
         self.update(|status| status.on_exit(code));
+    }
+}
+
+impl Opened {
+    /// 分岐の確認が必要で、まだ開始していない。
+    fn elsewhere() -> Self {
+        Self {
+            result: OpenResult::OpenElsewhere,
+            mode: None,
+            notice: None,
+            tab_id: None,
+            name: None,
+            state: None,
+            reason: None,
+        }
     }
 }
 
@@ -183,6 +257,7 @@ impl Sessions {
             screen,
             data: Mutex::default(),
             save_failed: Mutex::default(),
+            startup: OnceLock::new(),
         }))
     }
 
@@ -224,80 +299,156 @@ impl Sessions {
 
     /// 新しいセッションの開始。起動に成功した後に保存する。
     pub fn start(&self, request: StartSession, output: Output) -> Result<Started, Error> {
-        folder::check(&request.project_path)?;
+        let folder = request.project_path;
+        folder::check(&folder)?;
         let claude = (self.0.place.claude)().ok_or(Error::CliNotFound)?;
-        let supported = claude::supports_status(claude.version());
         let id = Uuid::new_v4().to_string();
         let opening = Opening {
             tab_id: self.data().reserve_tab(),
-            folder: request.project_path.clone(),
+            supported: claude::supports_status(claude.version()),
+            claude,
+            start: Start::New { id: id.clone() },
+            folder: folder.clone(),
             size: Size {
                 cols: request.cols,
                 rows: request.rows,
             },
-            output,
+            retry_new: false,
         };
-        let started = self.launch(
-            &claude,
-            supported,
-            &Start::New { id: id.clone() },
-            opening,
-            |data, tab_id| data.add_session(tab_id, id, &request.project_path),
-        )?;
+        let started = self.launch(opening, output, |data, tab_id| {
+            data.add_session(tab_id, id, &folder, None, None)
+        })?;
         self.save();
         Ok(started)
+    }
+
+    /// 保存したセッションの再開。決め方は詳細設計書 4.5 の表のとおり。
+    pub fn open(&self, request: OpenSavedSession, output: Output) -> Result<Opened, Error> {
+        let source = match request.source {
+            contract::Source::Restore => Source::Restore,
+            contract::Source::Closed => Source::Closed,
+            contract::Source::Ended => Source::Ended,
+        };
+        let saved = self.data().saved(source, &request.target_id);
+        let saved = saved.ok_or(Error::RecordMissing)?;
+        folder::check(&saved.folder)?;
+        let claude = (self.0.place.claude)().ok_or(Error::CliNotFound)?;
+        let ask = || {
+            let supported = claude::supports_status(claude.version());
+            (supported, claude.agents().unwrap_or_default())
+        };
+        let (supported, agents) = if source == Source::Restore {
+            self.0.startup.get_or_init(ask).clone()
+        } else {
+            ask()
+        };
+        let situation = Situation {
+            open_elsewhere: agents.iter().any(|agent| agent.id == saved.id),
+            record: record::find(&self.0.place.records, &saved.id),
+            has_conversation: saved.has_conversation,
+        };
+
+        let new_id = || Uuid::new_v4().to_string();
+        let mut name = saved.name.clone();
+        let mut has_conversation = false;
+        let mut notice = None;
+        let mut retry_new = false;
+        let (mode, start) = match resume::decide(source, situation, request.allow_fork) {
+            Decision::Ask => return Ok(Opened::elsewhere()),
+            Decision::Gone => {
+                self.data().remove_closed(&saved.id);
+                self.save();
+                return Err(Error::RecordMissing);
+            }
+            Decision::Fork => {
+                name = resume::fork_name(&saved.name);
+                let (from, id) = (saved.id.clone(), new_id());
+                (Mode::Forked, Start::Fork { from, id })
+            }
+            Decision::Resume { retry_new: retry } => {
+                retry_new = retry;
+                has_conversation =
+                    saved.has_conversation || situation.record == record::Record::Found;
+                let id = saved.id.clone();
+                (Mode::Resumed, Start::Resume { id })
+            }
+            Decision::New { notice: missing } => {
+                notice = missing.then_some(OpenNotice::RecordMissing);
+                (Mode::New, Start::New { id: new_id() })
+            }
+        };
+
+        let tab_id = match request.target_id {
+            Target::Tab(tab_id) => {
+                // 終了した CLI の後始末。動作中のものが残っていれば止める
+                self.stop(tab_id);
+                tab_id
+            }
+            Target::Conversation(_) => self.data().reserve_tab(),
+        };
+        let id = start.id().to_owned();
+        let opening = Opening {
+            tab_id,
+            claude,
+            supported,
+            start,
+            folder: saved.folder.clone(),
+            size: Size {
+                cols: request.cols,
+                rows: request.rows,
+            },
+            retry_new,
+        };
+        let started = self.launch(opening, output, |data, tab_id| {
+            if source != Source::Closed {
+                data.replace(tab_id, id, Some(&name), has_conversation);
+                return name;
+            }
+            if mode == Mode::Resumed {
+                data.remove_closed(&id);
+            }
+            let name =
+                data.add_session(tab_id, id.clone(), &saved.folder, Some(name), saved.project);
+            data.replace(tab_id, id, None, has_conversation);
+            name
+        })?;
+        self.save();
+        Ok(Opened {
+            result: OpenResult::Started,
+            mode: Some(mode),
+            notice,
+            tab_id: Some(started.tab_id),
+            name: Some(started.name),
+            state: Some(started.state),
+            reason: started.reason,
+        })
     }
 
     /// CLI を起動し、成功したときだけ `register` で保存データに反映する。`register` は名前を返す。
     fn launch(
         &self,
-        claude: &Claude,
-        supported: bool,
-        start: &Start,
         opening: Opening,
+        mut output: Output,
         register: impl FnOnce(&mut Data, u32) -> String,
     ) -> Result<Started, Error> {
-        let Opening {
-            tab_id,
-            folder,
-            size,
-            mut output,
-        } = opening;
+        let tab_id = opening.tab_id;
         let live = Arc::new(Live {
             flow: Flow::new(),
             running: Mutex::new(Running {
-                status: Status::start(supported),
+                status: Status::start(opening.supported),
                 pty: None,
+                size: opening.size,
             }),
         });
         // 反映が終わるまで、CLI からの知らせの処理を待たせる
         let mut running = live.running.lock().unwrap();
-        let launch = Launch {
-            program: claude.program.clone(),
-            args: start.args(),
-            folder,
-            env: claude.env.clone(),
-            size,
-            notice_limit: NOTICE_LIMIT,
-        };
-        let link = Arc::new(Link {
-            sessions: self.clone(),
-            tab_id,
-            live: live.clone(),
-        });
-        let pty = Pty::spawn(launch, link.clone()).map_err(|_| Error::SpawnFailed)?;
-        running.pty = Some(Arc::new(pty));
+        self.spawn(opening, &live, &mut running)?;
 
         let sending = live.clone();
         thread::spawn(move || {
             while let Some(bytes) = sending.flow.next() {
                 output(bytes);
             }
-        });
-        let wait = self.0.place.query_wait;
-        thread::spawn(move || {
-            thread::sleep(wait);
-            link.update(Status::on_timeout);
         });
         let mut data = self.data();
         let name = register(&mut data, tab_id);
@@ -309,6 +460,43 @@ impl Sessions {
             state,
             reason,
         })
+    }
+
+    /// 擬似端末で CLI を起動し、状態を開始の直後に戻す。
+    fn spawn(
+        &self,
+        opening: Opening,
+        live: &Arc<Live>,
+        running: &mut Running,
+    ) -> Result<(), Error> {
+        let launch = Launch {
+            program: opening.claude.program.clone(),
+            args: opening.start.args(),
+            folder: opening.folder.clone(),
+            env: opening.claude.env.clone(),
+            size: opening.size,
+            notice_limit: NOTICE_LIMIT,
+        };
+        let supported = opening.supported;
+        let link = Arc::new(Link {
+            sessions: self.clone(),
+            tab_id: opening.tab_id,
+            live: live.clone(),
+            heard: AtomicBool::new(false),
+            started: Instant::now(),
+            retry: Mutex::new(opening.retry_new.then_some(opening)),
+        });
+        let pty = Pty::spawn(launch, link.clone()).map_err(|_| Error::SpawnFailed)?;
+        running.pty = Some(Arc::new(pty));
+        running.status = Status::start(supported);
+        let wait = self.0.place.query_wait;
+        thread::spawn(move || {
+            thread::sleep(wait);
+            if !link.heard.load(Ordering::Relaxed) {
+                link.update(Status::on_timeout);
+            }
+        });
+        Ok(())
     }
 
     /// 出力の表示が終わったとき。
@@ -327,6 +515,9 @@ impl Sessions {
 
     /// 表示領域の大きさを CLI に伝える。終了した後は何もしない。
     pub fn resize(&self, tab_id: u32, size: Size) {
+        if let Some(live) = self.live(tab_id) {
+            live.running.lock().unwrap().size = size;
+        }
         if let Some(pty) = self.pty(tab_id) {
             // 直前に終了したときだけ失敗する
             let _ = pty.resize(size);
@@ -407,7 +598,14 @@ impl Data {
     }
 
     /// 同じフォルダのプロジェクトに加える。ないときは、プロジェクトを作る。
-    fn add_session(&mut self, tab_id: u32, id: String, folder: &Path) -> String {
+    fn add_session(
+        &mut self,
+        tab_id: u32,
+        id: String,
+        folder: &Path,
+        name: Option<String>,
+        project: Option<String>,
+    ) -> String {
         self.tabs.insert(tab_id, id.clone());
         let projects = &mut self.settings.projects;
         let at = projects
@@ -416,7 +614,7 @@ impl Data {
         let at = at.unwrap_or_else(|| {
             projects.push(Project {
                 path: folder.into(),
-                name: model::project_name(folder),
+                name: project.unwrap_or_else(|| model::project_name(folder)),
                 sessions: Vec::new(),
                 layout: Layout {
                     panes: vec![id.clone()],
@@ -428,7 +626,8 @@ impl Data {
             projects.len() - 1
         });
         let sessions = &mut projects[at].sessions;
-        let name = model::next_session_name(sessions.iter().map(|s| s.name.as_str()));
+        let next = || model::next_session_name(sessions.iter().map(|s| s.name.as_str()));
+        let name = name.unwrap_or_else(next);
         sessions.push(Session {
             conversation_id: id,
             name: name.clone(),
@@ -441,6 +640,58 @@ impl Data {
     fn tab_of(&self, id: &str) -> Option<u32> {
         let mut tabs = self.tabs.iter();
         tabs.find(|(_, known)| *known == id).map(|(tab, _)| *tab)
+    }
+
+    /// 会話の番号を、セッションの行と分割の配置で同時に書き換える。
+    fn replace(&mut self, tab_id: u32, id: String, name: Option<&str>, has_conversation: bool) {
+        let Some(old) = self.tabs.insert(tab_id, id.clone()) else {
+            return;
+        };
+        for project in &mut self.settings.projects {
+            if !model::replace_id(project, &old, &id) {
+                continue;
+            }
+            for session in &mut project.sessions {
+                if session.conversation_id == id {
+                    session.has_conversation = has_conversation;
+                    if let Some(name) = name {
+                        session.name = name.to_owned();
+                    }
+                }
+            }
+        }
+    }
+
+    fn remove_closed(&mut self, id: &str) {
+        let rows = &mut self.settings.closed_sessions;
+        rows.retain(|row| row.conversation_id != id);
+    }
+
+    fn saved(&self, source: Source, target: &Target) -> Option<Saved> {
+        match (source, target) {
+            (Source::Closed, Target::Conversation(id)) => {
+                let mut rows = self.settings.closed_sessions.iter();
+                let row = rows.find(|row| row.conversation_id == *id)?;
+                Some(Saved {
+                    id: id.clone(),
+                    name: row.name.clone(),
+                    has_conversation: true,
+                    folder: row.project_path.clone(),
+                    project: Some(row.project_name.clone()),
+                })
+            }
+            (Source::Restore | Source::Ended, Target::Tab(tab_id)) => {
+                let (project, session) = self.find(*tab_id)?;
+                Some(Saved {
+                    id: session.conversation_id.clone(),
+                    name: session.name.clone(),
+                    has_conversation: session.has_conversation,
+                    folder: project.path.clone(),
+                    project: None,
+                })
+            }
+            _ => None,
+        }
     }
 
     fn find(&self, tab_id: u32) -> Option<(&Project, &Session)> {

@@ -2,7 +2,8 @@
 
 use crate::claude::Claude;
 use crate::contract::{
-    Error, ResizeSession, SaveLayout, StartSession, Started, Tab, Workspace, WriteInput,
+    Error, OpenSavedSession, Opened, ResizeSession, SaveLayout, StartSession, Started, Tab,
+    Workspace, WriteInput,
 };
 use crate::notify::{self, Message};
 use crate::pty::Size;
@@ -92,6 +93,15 @@ pub fn start_session(
     output: Channel<Response>,
 ) -> Result<Started, Error> {
     sessions.start(args.0, self::output(output))
+}
+
+#[tauri::command(async)]
+pub fn open_saved_session(
+    sessions: State<Sessions>,
+    args: Args<OpenSavedSession>,
+    output: Channel<Response>,
+) -> Result<Opened, Error> {
+    sessions.open(args.0, self::output(output))
 }
 
 // 次の3つは、届いた順に処理するため、別のスレッドに分けない
