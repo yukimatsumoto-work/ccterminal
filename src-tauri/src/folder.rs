@@ -17,6 +17,13 @@ pub enum FolderError {
     Outside,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OpenError {
+    Folder(FolderError),
+    /// 表示に使うアプリを起動できない。
+    Failed,
+}
+
 impl From<io::Error> for FolderError {
     fn from(error: io::Error) -> Self {
         match error.kind() {
@@ -60,6 +67,20 @@ pub fn resolve(project: &Path, relative: &str) -> Result<PathBuf, FolderError> {
         return Err(FolderError::Outside);
     }
     Ok(path)
+}
+
+/// プロジェクトの中のフォルダかファイルを、`open` で表示する。種類が違うときは「見つからない」にする。
+pub fn open(
+    project: &Path,
+    relative: &str,
+    is_folder: bool,
+    open: impl FnOnce(&Path) -> bool,
+) -> Result<(), OpenError> {
+    let path = resolve(project, relative).map_err(OpenError::Folder)?;
+    if path.is_dir() != is_folder {
+        return Err(OpenError::Folder(FolderError::NotFound));
+    }
+    open(&path).then_some(()).ok_or(OpenError::Failed)
 }
 
 /// 1階層だけの一覧。フォルダ、ファイルの順で、それぞれ名前順。

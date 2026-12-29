@@ -15,13 +15,17 @@ pub mod resume;
 pub mod sessions;
 pub mod status;
 pub mod store;
+pub mod watch;
 
 use tauri::Manager;
 
 /// アプリを起動し、終了まで待つ。
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
         .setup(|app| {
+            app.manage(commands::watch(app.handle().clone()));
             app.manage(commands::sessions(app.handle().clone()));
             Ok(())
         })
@@ -36,6 +40,12 @@ pub fn run() {
             commands::close_session,
             commands::list_closed_sessions,
             commands::exit_app,
+            commands::pick_folder,
+            commands::check_folder,
+            commands::list_folder,
+            commands::watch_folders,
+            commands::open_in_explorer,
+            commands::open_with_default_app,
         ])
         .run(tauri::generate_context!())
         .expect("アプリの起動に失敗");

@@ -2,18 +2,22 @@
 
 use crate::claude::Claude;
 use crate::contract::{
-    Closed, ClosedSessions, Error, OpenSavedSession, Opened, ResizeSession, SaveLayout,
-    StartSession, Started, Tab, Workspace, WriteInput,
+    CheckFolder, Closed, ClosedSessions, Entry, Error, Folder, FolderChanged, ListFolder, OpenPath,
+    OpenSavedSession, Opened, PickedFolder, ResizeSession, SaveLayout, StartSession, Started, Tab,
+    WatchFolders, Workspace, WriteInput,
 };
+use crate::folder::{self, FolderError, OpenError};
 use crate::notify::{self, Message};
 use crate::pty::Size;
 use crate::sessions::{Event, Output, Place, Sessions, QUERY_WAIT};
+use crate::watch::Watch;
 use serde::de::DeserializeOwned;
 use std::env;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::thread;
 use tauri::ipc::{Channel, CommandArg, CommandItem, InvokeBody, InvokeError, Response};
-use tauri::{AppHandle, Emitter, Runtime, State};
+use tauri::{AppHandle, Emitter, Runtime, State, WebviewWindow};
+use tauri_plugin_dialog::DialogExt;
 
 /// 命令の引数の全体。項目名は `contract/commands.json` のとおり。
 pub struct Args<T>(T);
@@ -40,6 +44,13 @@ pub fn sessions<R: Runtime>(app: AppHandle<R>) -> Sessions {
         query_wait: QUERY_WAIT,
     };
     Sessions::new(place, Box::new(move |event| send(&app, event)))
+}
+
+/// 変化を画面に知らせる、フォルダの監視。
+pub fn watch<R: Runtime>(app: AppHandle<R>) -> Watch {
+    Watch::new(move |folders| {
+        let _ = app.emit("folder_changed", FolderChanged { folders });
+    })
 }
 
 fn send<R: Runtime>(app: &AppHandle<R>, event: Event) {
@@ -138,4 +149,70 @@ pub fn list_closed_sessions(sessions: State<Sessions>) -> ClosedSessions {
 pub fn exit_app(app: AppHandle, sessions: State<Sessions>) {
     sessions.exit();
     app.exit(0);
+}
+
+#[tauri::command(async)]
+pub fn pick_folder(app: AppHandle, window: WebviewWindow) -> PickedFolder {
+    let picked = app
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .blocking_pick_folder();
+    PickedFolder {
+        path: picked.and_then(|path| path.into_path().ok()),
+    }
+}
+
+#[tauri::command(async)]
+pub fn check_folder(args: Args<CheckFolder>) -> Result<(), Error> {
+    Ok(folder::check(&args.0.path)?)
+}
+
+#[tauri::command(async)]
+pub fn list_folder(args: Args<ListFolder>) -> Result<Folder, Error> {
+    let request = args.0;
+    let list = folder::list(
+        &request.project_path,
+        &request.relative_path,
+        request.show_hidden,
+    )?;
+    let entries = list.into_iter().map(|entry| Entry {
+        name: entry.name,
+        is_folder: entry.is_folder,
+        hidden: entry.hidden,
+    });
+    Ok(Folder {
+        entries: entries.collect(),
+    })
+}
+
+#[tauri::command(async)]
+pub fn watch_folders(watch: State<Watch>, args: Args<WatchFolders>) -> Result<(), Error> {
+    Ok(watch.set(&args.0.project_path, &args.0.folders)?)
+}
+
+#[tauri::command(async)]
+pub fn open_in_explorer(args: Args<OpenPath>) -> Result<(), Error> {
+    open(&args.0, true)
+}
+
+#[tauri::command(async)]
+pub fn open_with_default_app(args: Args<OpenPath>) -> Result<(), Error> {
+    open(&args.0, false)
+}
+
+fn open(target: &OpenPath, is_folder: bool) -> Result<(), Error> {
+    let start = |path: &Path| tauri_plugin_opener::open_path(path, None::<&str>).is_ok();
+    folder::open(
+        &target.project_path,
+        &target.relative_path,
+        is_folder,
+        start,
+    )
+    .map_err(|error| match error {
+        OpenError::Folder(FolderError::Outside) => Error::OutsideProject,
+        OpenError::Folder(FolderError::NotFound) if is_folder => Error::FolderNotFound,
+        OpenError::Folder(FolderError::NotFound) => Error::FileNotFound,
+        OpenError::Folder(FolderError::Denied) | OpenError::Failed => Error::OpenFailed,
+    })
 }
