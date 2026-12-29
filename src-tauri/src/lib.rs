@@ -5,6 +5,7 @@ pub mod notify;
 pub mod osc;
 pub mod pty;
 pub mod status;
+pub mod store;
 
 /// アプリを起動し、終了まで待つ。
 pub fn run() {
