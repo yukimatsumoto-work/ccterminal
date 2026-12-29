@@ -7,6 +7,7 @@ pub mod notify;
 pub mod osc;
 pub mod pty;
 pub mod record;
+pub mod resume;
 pub mod status;
 pub mod store;
 
