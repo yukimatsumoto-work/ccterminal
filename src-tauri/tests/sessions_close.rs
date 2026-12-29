@@ -1,7 +1,7 @@
 //! セッションとアプリの終了。先に `npm run fake` で、試験用の代役をビルドする。
 
 use ccterminal_lib::claude::{Claude, TIMEOUT};
-use ccterminal_lib::contract::StartSession;
+use ccterminal_lib::contract::{LoadResult, Mode, OpenSavedSession, Source, StartSession, Target};
 use ccterminal_lib::sessions::{Event, Place, Sessions, QUERY_WAIT};
 use ccterminal_lib::store::{ClosedSession, Loaded, Settings, Store};
 use std::fs;
@@ -239,4 +239,49 @@ fn exit_saves_current_ids() {
             .count(),
         0
     );
+}
+
+#[test]
+fn reload_stops_cli() {
+    let test = Test::new();
+    test.start(&["一つ目"]);
+    test.start(&["二つ目"]);
+    let before = read(&test.settings()).projects;
+    let open = |tab_id| {
+        let request = OpenSavedSession {
+            source: Source::Restore,
+            target_id: Target::Tab(tab_id),
+            allow_fork: true,
+            cols: 80,
+            rows: 24,
+        };
+        test.sessions.open(request, Box::new(|_| {})).unwrap()
+    };
+    // 続けて再読み込みされても、同じ会話が1件ずつ動く
+    for _ in 0..2 {
+        let view = test.sessions.load();
+        assert_eq!(view.result, LoadResult::Ok);
+        assert!(test.claude.agents().unwrap().is_empty());
+        let sessions = &view.projects[0].sessions;
+        assert_eq!(sessions.len(), 2);
+        for session in sessions {
+            let opened = open(session.tab_id);
+            assert_eq!(opened.mode, Some(Mode::Resumed));
+            assert_eq!(opened.name.as_ref(), Some(&session.name));
+        }
+        let limit = Instant::now() + Duration::from_secs(10);
+        while test.claude.agents().unwrap().len() < 2 {
+            assert!(Instant::now() < limit);
+            thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(test.claude.agents().unwrap().len(), 2);
+    }
+    let after = read(&test.settings()).projects;
+    let ids = |projects: &[ccterminal_lib::store::Project]| {
+        let sessions = projects[0].sessions.iter();
+        sessions
+            .map(|s| s.conversation_id.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ids(&after), ids(&before));
 }

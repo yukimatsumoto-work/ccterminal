@@ -19,16 +19,20 @@ use std::io;
 use std::mem;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 use std::thread;
 use std::time::{Duration, Instant};
 use time::OffsetDateTime;
 use uuid::Uuid;
+use windows::Win32::Foundation::CloseHandle;
+use windows::Win32::System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE};
 
 /// 開始してから問い合わせを待つ時間（詳細設計書 4.7）。
 pub const QUERY_WAIT: Duration = Duration::from_secs(10);
 /// 状態の知らせ1件の最大の長さ（詳細設計書 4.7）。
 const NOTICE_LIMIT: usize = 64 * 1024;
+/// 停止した CLI の終了を待つ時間の上限（ミリ秒）。
+const STOP_WAIT: u32 = 5000;
 
 /// 使う場所と Claude Code。
 pub struct Place {
@@ -72,7 +76,9 @@ struct Inner {
     /// 直前の保存に失敗したか。保存は同時に1件だけ。
     save_failed: Mutex<bool>,
     /// 起動時の復元で1回だけ確認した、状態の知らせへの対応と、動作中の一覧。
-    startup: OnceLock<(bool, Vec<Agent>)>,
+    startup: Mutex<Option<(bool, Vec<Agent>)>>,
+    /// CLI の起動の間は読み取り、画面の再読み込みの後始末の間は書き込みで持つ。
+    opening: RwLock<()>,
     /// 動作中の一覧の確認は、同時に1件だけ。
     asking: Mutex<()>,
     follow: Mutex<Follow>,
@@ -271,7 +277,8 @@ impl Sessions {
             screen,
             data: Mutex::default(),
             save_failed: Mutex::default(),
-            startup: OnceLock::new(),
+            startup: Mutex::default(),
+            opening: RwLock::default(),
             asking: Mutex::default(),
             follow: Mutex::default(),
         }))
@@ -281,13 +288,26 @@ impl Sessions {
         self.0.data.lock().unwrap()
     }
 
-    /// 保存データの読み取り。起動時に1回だけ呼ぶ。
+    /// 保存データの読み取り。画面の表示のたびに呼ばれる。
+    ///
+    /// 画面が再読み込みされたときは、前の画面の CLI を止めてから返す。残すと、同じ会話が
+    /// 「ほかのターミナルで開いている」と判定され、分岐して二重に動く。
     pub fn load(&self) -> Workspace {
-        let (result, broken_file, read) = match self.0.store.load() {
-            Loaded::Ok(settings) => (LoadResult::Ok, None, settings),
-            Loaded::None => (LoadResult::None, None, Settings::default()),
-            Loaded::Broken(name) => (LoadResult::Broken, name, Settings::default()),
+        let _opening = self.0.opening.write().unwrap();
+        let reloaded = !self.data().live.is_empty();
+        let (result, broken_file, read) = if reloaded {
+            self.stop_all();
+            // 保存に失敗していても失わないように、ファイルではなく手元の内容を使う
+            (LoadResult::Ok, None, self.data().settings.clone())
+        } else {
+            match self.0.store.load() {
+                Loaded::Ok(settings) => (LoadResult::Ok, None, settings),
+                Loaded::None => (LoadResult::None, None, Settings::default()),
+                Loaded::Broken(name) => (LoadResult::Broken, name, Settings::default()),
+            }
         };
+        // 復元のときに、動作中の一覧を確認し直す
+        *self.0.startup.lock().unwrap() = None;
         let mut settings = read.clone();
         model::repair(&mut settings);
         model::expire(&mut settings.closed_sessions, OffsetDateTime::now_utc());
@@ -315,6 +335,7 @@ impl Sessions {
 
     /// 新しいセッションの開始。起動に成功した後に保存する。
     pub fn start(&self, request: StartSession, output: Output) -> Result<Started, Error> {
+        let _opening = self.0.opening.read().unwrap();
         let folder = request.project_path;
         folder::check(&folder)?;
         let claude = (self.0.place.claude)().ok_or(Error::CliNotFound)?;
@@ -340,6 +361,7 @@ impl Sessions {
 
     /// 保存したセッションの再開。決め方は詳細設計書 4.5 の表のとおり。
     pub fn open(&self, request: OpenSavedSession, output: Output) -> Result<Opened, Error> {
+        let _opening = self.0.opening.read().unwrap();
         let source = match request.source {
             contract::Source::Restore => Source::Restore,
             contract::Source::Closed => Source::Closed,
@@ -354,7 +376,8 @@ impl Sessions {
             (supported, claude.agents().unwrap_or_default())
         };
         let (supported, agents) = if source == Source::Restore {
-            self.0.startup.get_or_init(ask).clone()
+            let mut startup = self.0.startup.lock().unwrap();
+            startup.get_or_insert_with(ask).clone()
         } else {
             ask()
         };
@@ -641,6 +664,27 @@ impl Sessions {
         self.save();
         for (tab_id, _) in live {
             self.stop(tab_id);
+        }
+    }
+
+    /// すべてのセッションの番号を確認し、保存して停止した後、CLI の終了を待つ。
+    fn stop_all(&self) {
+        let live = self.data().live.clone();
+        let pids = live.values().filter_map(|live| {
+            let running = live.running.lock().unwrap();
+            let alive = running.status.alive();
+            running.pty.as_ref().filter(|_| alive)?.pid()
+        });
+        // 止める前に開いておき、番号の使い回しで別のプログラムを待つことを防ぐ
+        let handles: Vec<_> = pids
+            .filter_map(|pid| unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, pid) }.ok())
+            .collect();
+        self.exit();
+        for handle in handles {
+            unsafe {
+                WaitForSingleObject(handle, STOP_WAIT);
+                let _ = CloseHandle(handle);
+            }
         }
     }
 
