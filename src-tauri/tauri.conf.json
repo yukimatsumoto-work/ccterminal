@@ -43,7 +43,8 @@
     },
     "resources": {
       "conpty/conpty.dll": "conpty.dll",
-      "conpty/OpenConsole.exe": "OpenConsole.exe"
+      "conpty/OpenConsole.exe": "OpenConsole.exe",
+      "THIRD-PARTY-NOTICES.txt": "THIRD-PARTY-NOTICES.txt"
     }
   }
 }
