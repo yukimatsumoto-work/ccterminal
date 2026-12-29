@@ -25,6 +25,8 @@ export class Restorer {
   /** 保存したセッションを、タブの並び順に再開する。1件の失敗では止まらない。 */
   async restore(): Promise<void> {
     const tabs = this.workspace.projects.flatMap(({ sessions }) => sessions.map(({ tab_id }) => tab_id));
+    // 変わったものがないため、保存もしない
+    if (tabs.length === 0) return;
     for (const tab of tabs) this.panes.create(tab);
     this.actions.changed();
     for (const tab of tabs) await this.once(tab, () => this.open(tab, "restore", true));

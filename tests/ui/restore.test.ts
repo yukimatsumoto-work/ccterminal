@@ -97,6 +97,14 @@ test("restore_continues", async () => {
   expect(workspace.find(4)!.session.name).toBe("セッション 4（分岐）");
 });
 
+test("restore_nothing", async () => {
+  // 開いているセッションがない起動では、保存しない
+  workspace = new Workspace([]);
+  await new Restorer(workspace, panes, actions).restore();
+  expect(actions.changed).not.toHaveBeenCalled();
+  expect(requests).toEqual([]);
+});
+
 test("reopen_cases", async () => {
   await restorer.restore();
   requests = [];
