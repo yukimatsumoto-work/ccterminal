@@ -1,13 +1,14 @@
-// セッション開始画面。フォルダの選択と、閉じたセッションの再開。
+// セッション開始画面。フォルダの選択と、閉じたセッションとフォルダの履歴の表示。
 import { ask } from "./dialogs";
 import { el, icon } from "./frame";
 import * as ipc from "./ipc";
-import type { ClosedSession, ErrorKind } from "./ipc";
+import type { ClosedSession, ErrorKind, HistoryItem } from "./ipc";
 import type { Panes } from "./panes";
 import { closedAt, forkText, START } from "./text";
 import type { Workspace } from "./workspace";
 
 const GUIDE = "選択すると、会話の続きから再開します。一覧に残る期間は、閉じてから30日です。";
+const HISTORY_GUIDE = "選択すると、会話の続きから再開します。ほかのターミナルでの会話も表示します。";
 
 /** 開始できなかった理由の案内。 */
 function startMessage(kind: ErrorKind | null): string {
@@ -35,7 +36,8 @@ export class StartScreen {
   private readonly cancel = el("button", { class: "btn big plain" }, "取り消し");
   private readonly begin = el("button", { class: "btn big primary" }, "開始");
   private readonly guide = el("div", { role: "status" });
-  private readonly columns: HTMLElement;
+  private readonly heading = el("h2", { id: "start-closed" });
+  private readonly columns = el("div");
   private readonly list = el("div", { class: "clist", role: "group", "aria-labelledby": "start-closed" });
 
   /** 確認済みの作業フォルダ。 */
@@ -43,6 +45,8 @@ export class StartScreen {
   private busy = false;
   /** 表示の回数。前の表示で始めた確認の結果を、次の表示に出さないため。 */
   private visit = 0;
+  /** 一覧の読み取りの回数。遅れて届いた前の結果を、後の一覧に出さないため。 */
+  private reading = 0;
 
   constructor(
     host: HTMLElement,
@@ -50,7 +54,6 @@ export class StartScreen {
     private readonly panes: Panes,
     private readonly actions: StartActions,
   ) {
-    this.columns = el("div", { class: "ch" }, ...["プロジェクト", "セッション", "閉じた日時"].map((name) => el("span", {}, name)));
     const field = el(
       "div",
       { class: "field" },
@@ -65,7 +68,7 @@ export class StartScreen {
       el("p", {}, "選択したフォルダで Claude Code を開始します。"),
       field,
       el("div", { class: "go" }, this.cancel, this.begin),
-      el("h2", { id: "start-closed" }, "閉じたセッション"),
+      this.heading,
       this.guide,
       this.columns,
       this.list,
@@ -95,8 +98,8 @@ export class StartScreen {
     }, false);
   }
 
-  /** フォルダを確認し、使えるときだけ開始できるようにする。 */
-  private async select(path: string, visit: number): Promise<void> {
+  /** フォルダを確認し、使えるときだけ開始できるようにする。`keepList` のときは、一覧と案内を変えない。 */
+  private async select(path: string, visit: number, keepList = false): Promise<void> {
     const problem = await ipc.checkFolder(path).then(
       () => null,
       (error: unknown) => (ipc.errorKind(error) === "folder_denied" ? "folder_denied" : "folder_not_found"),
@@ -104,6 +107,12 @@ export class StartScreen {
     if (visit !== this.visit) return;
     this.setFolder(problem ? null : path, path);
     this.say(START[problem ?? "ready"], problem !== null);
+    if (keepList) return;
+    if (problem === null) void this.showHistory(path);
+    else {
+      this.sayClosed(GUIDE);
+      await this.refresh();
+    }
   }
 
   private async start(): Promise<void> {
@@ -149,27 +158,52 @@ export class StartScreen {
       if (kind === "record_missing") {
         this.sayClosed(START.recordMissing(item.name), true);
         await this.refresh();
-        await this.select(item.project_path, this.visit);
+        await this.select(item.project_path, this.visit, true);
       } else if (kind === "folder_not_found") this.sayClosed(START.closedFolderMissing(item.project_path), true);
       else this.sayClosed(startMessage(kind), true);
     }
   }
 
+  /** 閉じたセッションの一覧。 */
   private async refresh(): Promise<void> {
+    const reading = ++this.reading;
     const { items } = await ipc.listClosedSessions().catch(() => ({ items: [] }));
-    this.columns.hidden = items.length === 0;
-    if (items.length === 0) {
-      this.list.replaceChildren(el("div", { class: "none-c" }, START.empty));
-      return;
-    }
-    const rows = items.map((item) => {
-      const cells = [item.project_name, item.name].map((text) => el("span", { title: text }, text));
-      const row = el("button", { class: "cr" }, ...cells, el("span", { class: "w" }, closedAt(item.closed_at)));
-      row.disabled = this.busy;
-      row.addEventListener("click", () => void this.locked(() => this.reopen(item)));
-      return row;
-    });
-    this.list.replaceChildren(...rows);
+    if (reading !== this.reading) return;
+    const rows = items.map((item) =>
+      this.row([item.project_name, item.name], item.closed_at, () => this.reopen(item)),
+    );
+    this.fill("閉じたセッション", ["プロジェクト", "セッション", "閉じた日時"], rows, START.empty);
+  }
+
+  /** 選んだフォルダの履歴。読み取りの間も、開始できる。 */
+  private async showHistory(path: string): Promise<void> {
+    const reading = ++this.reading;
+    this.sayClosed(HISTORY_GUIDE);
+    this.fillHistory([], START.historyReading);
+    const found = await ipc.listHistory(path).catch(() => null);
+    if (reading === this.reading) this.fillHistory(found?.items ?? [], START.historyEmpty);
+  }
+
+  private fillHistory(items: HistoryItem[], empty: string): void {
+    const rows = items.map((item) => this.row([item.name ?? item.last_prompt ?? "―"], item.last_used));
+    this.fill("このフォルダの履歴", ["名前", "最後に使った日時"], rows, empty);
+  }
+
+  private row(texts: string[], date: string, open?: () => Promise<void>): HTMLButtonElement {
+    const cells = texts.map((text) => el("span", { title: text }, text));
+    const row = el("button", { class: cells.length === 1 ? "cr two" : "cr" }, ...cells);
+    row.append(el("span", { class: "w" }, closedAt(date)));
+    row.disabled = this.busy;
+    if (open) row.addEventListener("click", () => void this.locked(open));
+    return row;
+  }
+
+  private fill(title: string, columns: string[], rows: HTMLElement[], empty: string): void {
+    this.heading.textContent = title;
+    this.columns.className = columns.length === 2 ? "ch two" : "ch";
+    this.columns.replaceChildren(...columns.map((name) => el("span", {}, name)));
+    this.columns.hidden = rows.length === 0;
+    this.list.replaceChildren(...(rows.length ? rows : [el("div", { class: "none-c" }, empty)]));
   }
 
   /** 二重の操作を防ぐ。フォルダの確認の間は、取り消しだけを使える。 */

@@ -112,6 +112,8 @@ export const START = {
     `「${name}」は会話の記録が消えているため再開できず、一覧から消去しました。同じフォルダで、新しく開始できます。`,
   closedFolderMissing: (path: string) => `フォルダが見つからないため、再開できません：${path}`,
   empty: "閉じたセッションなし",
+  historyEmpty: "履歴はありません",
+  historyReading: "履歴の読み取り中",
 };
 
 /** フォルダ表示の案内。 */

@@ -197,3 +197,67 @@ test("closed_session_cases", async () => {
   await screen.show();
   expect(host.querySelector(".clist")!.textContent).toBe("閉じたセッションなし");
 });
+
+const item = (name: string | null, last_prompt: string | null = null) => ({
+  conversation_id: `id-${name ?? last_prompt}`,
+  name,
+  last_prompt,
+  last_used: new Date(Date.now() - 3 * 3_600_000).toISOString(),
+});
+const heading = () => host.querySelector("h2")!.textContent;
+const names = () => [...host.querySelectorAll(".cr")].map((row) => row.children[0]!.textContent);
+
+test("history_list", async () => {
+  expect(heading()).toBe("閉じたセッション");
+  const tagged = "<b>太字</b>の指示";
+  handlers.list_history = () => ({ items: [item("画面修正"), item(null, tagged), item(null)] });
+  await press("フォルダ選択");
+  expect(calls.find(([command]) => command === "list_history")![1]).toEqual({ project_path: FOLDER });
+  expect([heading(), guide()]).toEqual([
+    "このフォルダの履歴",
+    "選択すると、会話の続きから再開します。ほかのターミナルでの会話も表示します。",
+  ]);
+  expect([...host.querySelectorAll(".ch span")].map((cell) => cell.textContent)).toEqual(["名前", "最後に使った日時"]);
+  // 名前、最後の指示の冒頭、どちらもないとき。タグは文字として表示する
+  expect(names()).toEqual(["画面修正", tagged, "―"]);
+  expect(host.querySelector(".cr b")).toBeNull();
+  expect(host.querySelector(".cr .w")!.textContent).toMatch(/^3時間前（/);
+
+  // 履歴がないときも、開始できる
+  handlers.list_history = () => ({ items: [] });
+  await press("フォルダ選択");
+  expect(host.querySelector(".clist")!.textContent).toBe("履歴はありません");
+  expect([host.querySelector<HTMLElement>(".ch")!.hidden, button("開始").disabled]).toEqual([true, false]);
+
+  // 使えないフォルダでは、閉じたセッションの一覧に戻る。次に表示したときも同じ
+  handlers.check_folder = fail("folder_denied");
+  await press("フォルダ選択");
+  expect([heading(), host.querySelector(".clist")!.textContent]).toEqual(["閉じたセッション", "閉じたセッションなし"]);
+  handlers.check_folder = () => null;
+  await press("フォルダ選択");
+  await screen.show();
+  expect(heading()).toBe("閉じたセッション");
+});
+
+test("history_stale_result", async () => {
+  const answers: ((value: unknown) => void)[] = [];
+  handlers.list_history = () => new Promise((done) => answers.push(done));
+  await press("フォルダ選択");
+  // 読み取りの間も、開始とフォルダの選び直しができる
+  expect(host.querySelector(".clist")!.textContent).toBe("履歴の読み取り中");
+  expect([button("開始").disabled, button("フォルダ選択").disabled]).toEqual([false, false]);
+  handlers.pick_folder = () => ({ path: "C:\\work\\乙" });
+  await press("フォルダ選択");
+  answers[1]!({ items: [item("乙の会話")] });
+  await settled();
+  answers[0]!({ items: [item("甲の会話")] });
+  await settled();
+  expect([folder(), names()]).toEqual(["C:\\work\\乙", ["乙の会話"]]);
+
+  // 閉じたセッションの一覧に戻った後に届いた結果も、表示しない
+  await press("フォルダ選択");
+  await screen.show();
+  answers[2]!({ items: [item("乙の会話")] });
+  await settled();
+  expect([heading(), names()]).toEqual(["閉じたセッション", []]);
+});

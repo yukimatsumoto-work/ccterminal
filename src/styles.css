@@ -153,6 +153,7 @@ button{cursor:pointer;background:transparent;border:1px solid transparent;border
 .form .cmsg{min-height:21px;margin-bottom:var(--space-8);color:var(--color-text-sub)}
 .form .cmsg.bad{color:var(--color-error)}
 .ch,.cr{display:grid;grid-template-columns:200px minmax(0,1fr) 200px;gap:var(--space-16);align-items:center;width:100%;text-align:left;padding:0 var(--space-12)}
+.ch.two,.cr.two{grid-template-columns:minmax(0,1fr) 200px}
 .ch{height:28px;color:var(--color-text-sub);font-size:var(--fs-12);border-bottom:1px solid var(--color-line-strong)}
 .form .clist{flex:0 1 auto;min-height:0;overflow-y:auto;scrollbar-width:thin;scrollbar-color:var(--color-line) var(--color-surface)}
 .cr{height:40px;border-bottom-color:var(--color-line);border-radius:0}
