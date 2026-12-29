@@ -7,62 +7,15 @@ import { dirname, join, resolve } from "node:path";
 const ROOT = resolve(import.meta.dirname, "..");
 const OUTPUT = join(ROOT, "src-tauri/THIRD-PARTY-NOTICES.txt");
 
-const mit = (copyright) => `MIT License
+/** 部品の配布物に入っていないライセンス文。公開元の原本を、変更せずに置いたもの。 */
+const ORIGINALS = join(ROOT, "scripts/licenses");
 
-${copyright}
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.`;
-
-const WEBVIEW2 = `Copyright (C) Microsoft Corporation. All rights reserved.
-
-Redistribution and use in source and binary forms, with or without
-modification, are permitted provided that the following conditions are
-met:
-
-   * Redistributions of source code must retain the above copyright
-notice, this list of conditions and the following disclaimer.
-   * Redistributions in binary form must reproduce the above
-copyright notice, this list of conditions and the following disclaimer
-in the documentation and/or other materials provided with the
-distribution.
-   * The name of Microsoft Corporation, or the names of its contributors
-may not be used to endorse or promote products derived from this
-software without specific prior written permission.
-
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
-"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
-LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
-A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
-OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
-SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
-LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
-DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
-THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
-(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
-OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.`;
-
-/** 配布物にライセンス文がない Rust の部品。文の写し元の部品名、または文。 */
+/** 配布物にライセンス文がない Rust の部品。文の写し元の部品名、または原本のフォルダ名。 */
 const WITHOUT_TEXT = {
   "alloc-stdlib": { from: "alloc-no-stdlib" },
   selectors: { from: "cssparser" },
-  "webview2-com": { text: mit("Copyright (c) 2021 Bill Avery") },
-  "webview2-com-sys": { text: mit("Copyright (c) 2021 Bill Avery") },
+  "webview2-com": { original: "webview2-rs" },
+  "webview2-com-sys": { original: "webview2-rs" },
 };
 
 const NAMES = /^(licen[sc]e|copying|notice|unlicense|copyright)/i;
@@ -102,7 +55,7 @@ function crates() {
     if (own.length === 0) {
       const other = WITHOUT_TEXT[item.name];
       const source = other?.from && found.find(({ name, license }) => name === other.from && license === item.license);
-      own = source ? texts(folder(source)) : other?.text ? [other.text] : [];
+      own = source ? texts(folder(source)) : other?.original ? texts(join(ORIGINALS, other.original)) : [];
     }
     if (own.length === 0) throw new Error(`ライセンス文なし: ${item.name} ${item.version}（${item.license}）`);
     const url = `https://crates.io/crates/${item.name}/${item.version}`;
@@ -128,22 +81,22 @@ const others = [
     name: "Microsoft.Windows.Console.ConPTY（conpty.dll、OpenConsole.exe）",
     version: conpty,
     license: "MIT",
-    url: "https://github.com/microsoft/terminal（含まれる第三者の部品の表示: 同じ場所の NOTICE.md）",
-    texts: [mit("Copyright (c) Microsoft Corporation. All rights reserved.")],
+    url: "https://github.com/microsoft/terminal",
+    texts: texts(join(ORIGINALS, "conpty")),
   },
   {
     name: "Microsoft Edge WebView2 Loader",
     version: "webview2-com-sys に同梱の版",
     license: "BSD-3-Clause 形式",
     url: "https://www.nuget.org/packages/Microsoft.Web.WebView2",
-    texts: [WEBVIEW2],
+    texts: texts(join(ORIGINALS, "webview2")),
   },
   {
     name: "Rust 標準ライブラリ",
     version: "ビルドに使った版",
-    license: "MIT OR Apache-2.0",
-    url: "https://github.com/rust-lang/rust",
-    texts: [mit("Copyright (c) The Rust Project Contributors")],
+    license: "MIT OR Apache-2.0（文字の分類の表は Unicode-3.0）、著作権者は The Rust Project Developers",
+    url: "https://github.com/rust-lang/rust（含まれる第三者の部品の表示: Rust の配布物の COPYRIGHT-library.html）",
+    texts: texts(join(ORIGINALS, "rust")),
   },
 ];
 
