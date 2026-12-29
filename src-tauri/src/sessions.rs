@@ -256,6 +256,39 @@ impl Sessions {
         })
     }
 
+    /// 出力の表示が終わったとき。
+    pub fn ack(&self, tab_id: u32) {
+        if let Some(live) = self.live(tab_id) {
+            live.flow.ack();
+        }
+    }
+
+    /// 入力した文字を CLI に送る。
+    pub fn write_input(&self, tab_id: u32, text: &str) -> Result<(), Error> {
+        self.pty(tab_id)
+            .and_then(|pty| pty.write(text.as_bytes()).ok())
+            .ok_or(Error::SessionEnded)
+    }
+
+    /// 表示領域の大きさを CLI に伝える。終了した後は何もしない。
+    pub fn resize(&self, tab_id: u32, size: Size) {
+        if let Some(pty) = self.pty(tab_id) {
+            // 直前に終了したときだけ失敗する
+            let _ = pty.resize(size);
+        }
+    }
+
+    fn live(&self, tab_id: u32) -> Option<Arc<Live>> {
+        self.data().live.get(&tab_id).cloned()
+    }
+
+    /// 動作中の CLI の擬似端末。
+    fn pty(&self, tab_id: u32) -> Option<Arc<Pty>> {
+        let live = self.live(tab_id)?;
+        let running = live.running.lock().unwrap();
+        running.pty.clone().filter(|_| running.status.alive())
+    }
+
     /// 画面で変えた並び順、名前、分割の配置、選択の保存。
     pub fn save_layout(&self, projects: Vec<SavedProject>) -> Result<(), Error> {
         self.data().apply(projects);

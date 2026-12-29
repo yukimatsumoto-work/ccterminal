@@ -29,6 +29,9 @@ pub fn run() {
             commands::load_workspace,
             commands::save_layout,
             commands::start_session,
+            commands::ack_output,
+            commands::write_input,
+            commands::resize_session,
         ])
         .run(tauri::generate_context!())
         .expect("アプリの起動に失敗");

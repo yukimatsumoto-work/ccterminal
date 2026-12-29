@@ -1,7 +1,10 @@
 //! 画面から呼ばれる命令。引数の受け取りだけを行い、処理は `sessions` などに渡す。
 
 use crate::claude::Claude;
-use crate::contract::{Error, SaveLayout, StartSession, Started, Workspace};
+use crate::contract::{
+    Error, ResizeSession, SaveLayout, StartSession, Started, Tab, Workspace, WriteInput,
+};
+use crate::pty::Size;
 use crate::sessions::{Event, Output, Place, Sessions, QUERY_WAIT};
 use serde::de::DeserializeOwned;
 use std::env;
@@ -69,4 +72,22 @@ pub fn start_session(
     output: Channel<Response>,
 ) -> Result<Started, Error> {
     sessions.start(args.0, self::output(output))
+}
+
+// 次の3つは、届いた順に処理するため、別のスレッドに分けない
+
+#[tauri::command]
+pub fn ack_output(sessions: State<Sessions>, args: Args<Tab>) {
+    sessions.ack(args.0.tab_id);
+}
+
+#[tauri::command]
+pub fn write_input(sessions: State<Sessions>, args: Args<WriteInput>) -> Result<(), Error> {
+    sessions.write_input(args.0.tab_id, &args.0.data)
+}
+
+#[tauri::command]
+pub fn resize_session(sessions: State<Sessions>, args: Args<ResizeSession>) {
+    let ResizeSession { tab_id, cols, rows } = args.0;
+    sessions.resize(tab_id, Size { cols, rows });
 }
