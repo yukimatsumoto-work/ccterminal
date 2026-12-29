@@ -2,8 +2,8 @@
 
 use crate::claude::Claude;
 use crate::contract::{
-    Error, OpenSavedSession, Opened, ResizeSession, SaveLayout, StartSession, Started, Tab,
-    Workspace, WriteInput,
+    Closed, ClosedSessions, Error, OpenSavedSession, Opened, ResizeSession, SaveLayout,
+    StartSession, Started, Tab, Workspace, WriteInput,
 };
 use crate::notify::{self, Message};
 use crate::pty::Size;
@@ -120,4 +120,22 @@ pub fn write_input(sessions: State<Sessions>, args: Args<WriteInput>) -> Result<
 pub fn resize_session(sessions: State<Sessions>, args: Args<ResizeSession>) {
     let ResizeSession { tab_id, cols, rows } = args.0;
     sessions.resize(tab_id, Size { cols, rows });
+}
+
+#[tauri::command(async)]
+pub fn close_session(sessions: State<Sessions>, args: Args<Tab>) -> Closed {
+    sessions.close(args.0.tab_id)
+}
+
+#[tauri::command(async)]
+pub fn list_closed_sessions(sessions: State<Sessions>) -> ClosedSessions {
+    ClosedSessions {
+        items: sessions.closed_sessions(),
+    }
+}
+
+#[tauri::command(async)]
+pub fn exit_app(app: AppHandle, sessions: State<Sessions>) {
+    sessions.exit();
+    app.exit(0);
 }

@@ -33,6 +33,9 @@ pub fn run() {
             commands::ack_output,
             commands::write_input,
             commands::resize_session,
+            commands::close_session,
+            commands::list_closed_sessions,
+            commands::exit_app,
         ])
         .run(tauri::generate_context!())
         .expect("アプリの起動に失敗");

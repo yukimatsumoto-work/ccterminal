@@ -2,8 +2,8 @@
 
 use crate::claude::{self, Agent, Claude, Start};
 use crate::contract::{
-    self, Error, LoadResult, Mode, OpenNotice, OpenResult, OpenSavedSession, Opened, SaveFailed,
-    SavedProject, SessionState, StartSession, Started, Target, Workspace,
+    self, Closed, Error, LoadResult, Mode, OpenNotice, OpenResult, OpenSavedSession, Opened,
+    SaveFailed, SavedProject, SessionState, StartSession, Started, Target, Workspace,
 };
 use crate::flow::Flow;
 use crate::folder::{self, FolderError};
@@ -13,7 +13,7 @@ use crate::pty::{Launch, Pty, Sink, Size};
 use crate::record::{self, Record};
 use crate::resume::{self, Decision, Situation, Source};
 use crate::status::{Outcome, Status};
-use crate::store::{Layout, Loaded, Project, Session, Settings, Store};
+use crate::store::{ClosedSession, Layout, Loaded, Project, Session, Settings, Store};
 use std::collections::BTreeMap;
 use std::io;
 use std::mem;
@@ -616,6 +616,48 @@ impl Sessions {
         true
     }
 
+    /// セッションを閉じる。会話の番号の確認、保存、CLI の停止の順に行う。
+    pub fn close(&self, tab_id: u32) -> Closed {
+        if let Some(live) = self.live(tab_id) {
+            live.running.lock().unwrap().status.on_closing();
+        }
+        self.refresh();
+        // CLI の終了後は、会話の有無だけを確認する
+        self.follow_one(tab_id, None);
+        let listed = self.data().close(tab_id);
+        // 保存に失敗しても、画面に知らせて停止まで進む
+        self.save();
+        self.stop(tab_id);
+        Closed { listed }
+    }
+
+    /// アプリの終了の準備。すべてのセッションの番号を確認し、保存してから停止する。
+    pub fn exit(&self) {
+        let live: Vec<_> = self.data().live.clone().into_iter().collect();
+        for (_, live) in &live {
+            live.running.lock().unwrap().status.on_closing();
+        }
+        self.refresh();
+        self.save();
+        for (tab_id, _) in live {
+            self.stop(tab_id);
+        }
+    }
+
+    /// 閉じたセッションの一覧。新しい順で、30日を過ぎたものは消す。
+    pub fn closed_sessions(&self) -> Vec<ClosedSession> {
+        let mut data = self.data();
+        let rows = &mut data.settings.closed_sessions;
+        let before = rows.len();
+        model::expire(rows, OffsetDateTime::now_utc());
+        let items = rows.clone();
+        drop(data);
+        if items.len() != before {
+            self.save();
+        }
+        items
+    }
+
     /// CLI を停止し、管理から外す。この後は、画面にも Windows にも知らせない。
     pub fn stop(&self, tab_id: u32) {
         let Some(live) = self.data().live.remove(&tab_id) else {
@@ -752,6 +794,33 @@ impl Data {
                 }
             }
         }
+    }
+
+    /// セッションを消し、会話があるときは閉じたセッションの一覧に加える。加えたときは true。
+    fn close(&mut self, tab_id: u32) -> bool {
+        let Some((project, session)) = self.find(tab_id) else {
+            return false;
+        };
+        let now = OffsetDateTime::now_local().unwrap_or_else(|_| OffsetDateTime::now_utc());
+        let row = ClosedSession {
+            conversation_id: session.conversation_id.clone(),
+            name: session.name.clone(),
+            project_name: project.name.clone(),
+            project_path: project.path.clone(),
+            closed_at: model::timestamp(now),
+        };
+        let listed = session.has_conversation;
+        for project in &mut self.settings.projects {
+            let sessions = &mut project.sessions;
+            sessions.retain(|session| session.conversation_id != row.conversation_id);
+        }
+        self.tabs.remove(&tab_id);
+        if listed {
+            self.remove_closed(&row.conversation_id);
+            self.settings.closed_sessions.push(row);
+        }
+        model::repair(&mut self.settings);
+        listed
     }
 
     fn remove_closed(&mut self, id: &str) {
