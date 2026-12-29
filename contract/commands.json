@@ -1,0 +1,137 @@
+{
+  "types": {
+    "project": {
+      "path": "string",
+      "name": "string",
+      "active": "boolean",
+      "sessions": "session[]",
+      "layout": "layout"
+    },
+    "saved_project": {
+      "name": "string",
+      "active": "boolean",
+      "sessions": "session[]",
+      "layout": "layout"
+    },
+    "session": { "tab_id": "integer", "name": "string" },
+    "layout": {
+      "panes": "integer[]",
+      "active": "integer",
+      "col_ratio": "number",
+      "row_ratio": "number"
+    },
+    "closed_session": {
+      "conversation_id": "string",
+      "name": "string",
+      "project_name": "string",
+      "project_path": "string",
+      "closed_at": "string"
+    },
+    "entry": { "name": "string", "is_folder": "boolean", "hidden": "boolean" }
+  },
+  "errors": [
+    "folder_not_found",
+    "folder_denied",
+    "cli_not_found",
+    "spawn_failed",
+    "record_missing",
+    "session_ended",
+    "save_failed",
+    "outside_project",
+    "open_failed",
+    "file_not_found"
+  ],
+  "commands": {
+    "load_workspace": {
+      "request": {},
+      "response": { "projects": "project[]", "result": "ok|none|broken", "broken_file": "string?" },
+      "errors": []
+    },
+    "pick_folder": { "request": {}, "response": { "path": "string?" }, "errors": [] },
+    "check_folder": {
+      "request": { "path": "string" },
+      "response": {},
+      "errors": ["folder_not_found", "folder_denied"]
+    },
+    "start_session": {
+      "request": { "project_path": "string", "cols": "integer", "rows": "integer", "output": "channel" },
+      "response": { "tab_id": "integer", "name": "string", "state": "done|none", "reason": "old?" },
+      "errors": ["folder_not_found", "folder_denied", "cli_not_found", "spawn_failed"]
+    },
+    "open_saved_session": {
+      "request": {
+        "source": "restore|closed|ended",
+        "target_id": "integer/string",
+        "allow_fork": "boolean",
+        "cols": "integer",
+        "rows": "integer",
+        "output": "channel"
+      },
+      "response": {
+        "result": "started|open_elsewhere",
+        "mode": "resumed|forked|new?",
+        "notice": "record_missing?",
+        "tab_id": "integer?",
+        "name": "string?",
+        "state": "done|none?",
+        "reason": "old?"
+      },
+      "errors": ["folder_not_found", "folder_denied", "record_missing", "cli_not_found", "spawn_failed"]
+    },
+    "ack_output": { "request": { "tab_id": "integer" }, "response": {}, "errors": [] },
+    "write_input": {
+      "request": { "tab_id": "integer", "data": "string" },
+      "response": {},
+      "errors": ["session_ended"]
+    },
+    "resize_session": {
+      "request": { "tab_id": "integer", "cols": "integer", "rows": "integer" },
+      "response": {},
+      "errors": []
+    },
+    "close_session": {
+      "request": { "tab_id": "integer" },
+      "response": { "listed": "boolean" },
+      "errors": []
+    },
+    "save_layout": {
+      "request": { "projects": "saved_project[]" },
+      "response": {},
+      "errors": ["save_failed"]
+    },
+    "list_closed_sessions": { "request": {}, "response": { "items": "closed_session[]" }, "errors": [] },
+    "list_folder": {
+      "request": { "project_path": "string", "relative_path": "string", "show_hidden": "boolean" },
+      "response": { "entries": "entry[]" },
+      "errors": ["folder_not_found", "folder_denied", "outside_project"]
+    },
+    "watch_folders": {
+      "request": { "project_path": "string", "folders": "string[]" },
+      "response": {},
+      "errors": ["outside_project"]
+    },
+    "open_in_explorer": {
+      "request": { "project_path": "string", "relative_path": "string" },
+      "response": {},
+      "errors": ["folder_not_found", "outside_project", "open_failed"]
+    },
+    "open_with_default_app": {
+      "request": { "project_path": "string", "relative_path": "string" },
+      "response": {},
+      "errors": ["file_not_found", "outside_project", "open_failed"]
+    },
+    "exit_app": { "request": {}, "response": {}, "errors": [] }
+  },
+  "events": {
+    "output": { "data": "bytes" },
+    "session_state": {
+      "tab_id": "integer",
+      "state": "running|waiting|done|error|none",
+      "alive": "boolean",
+      "reason": "old|late?"
+    },
+    "folder_changed": { "folders": "string[]" },
+    "focus_session": { "tab_id": "integer" },
+    "save_failed": { "message": "string" }
+  }
+}

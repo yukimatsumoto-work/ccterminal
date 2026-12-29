@@ -1,6 +1,7 @@
 //! ccterminal の Rust 側の処理。
 
 pub mod claude;
+pub mod contract;
 pub mod flow;
 pub mod folder;
 pub mod job;
