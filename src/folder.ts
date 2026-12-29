@@ -1,8 +1,8 @@
-// 選択中のプロジェクトのフォルダの一覧。
+// 選択中のプロジェクトのフォルダの一覧と、選択した項目の表示やパスの入力。
 import { el } from "./frame";
 import * as ipc from "./ipc";
 import type { Entry, Project } from "./ipc";
-import { FOLDER, PANE } from "./text";
+import { FOLDER, PANE, pathInput } from "./text";
 import type { Workspace } from "./workspace";
 
 /** プロジェクトのフォルダそのもの。 */
@@ -24,6 +24,13 @@ export class FolderPanel {
   private readonly hidden = el("input", { type: "checkbox" });
   private readonly tree = el("div", { class: "tree", role: "tree", "aria-label": "フォルダの一覧" });
 
+  private readonly chosen = el("span", { class: "sel" });
+  private readonly explorer = el("button", { class: "btn" }, "エクスプローラーで表示");
+  private readonly app = el("button", { class: "btn" }, "既定のアプリで表示");
+  private readonly path = el("button", { class: "btn", "aria-describedby": "folder-why" }, "セッションにパス入力");
+  private readonly why = el("span", { class: "why", id: "folder-why", role: "status" });
+  private readonly problem = el("span", { class: "why", role: "status" });
+
   private readonly opened = new WeakMap<Project, Opened>();
   private project: Project | undefined;
   private lists = new Map<string, Listed>();
@@ -35,14 +42,32 @@ export class FolderPanel {
   constructor(
     private readonly host: HTMLElement,
     private readonly workspace: Workspace,
+    /** 選択中のセッションの入力欄への入力。 */
+    private readonly input: (tab: number, text: string) => void = () => {},
   ) {
     const heading = el("h2", {}, "フォルダ");
     const label = el("label", { class: "chk" }, this.hidden, "隠しファイルの表示");
-    host.replaceChildren(el("div", { class: "fh" }, heading, this.root, label), this.tree);
+    const buttons = [this.explorer, this.app, this.path];
+    const actions = el("div", { class: "acts" }, this.chosen, ...buttons, this.why, this.problem);
+    host.replaceChildren(el("div", { class: "fh" }, heading, this.root, label), this.tree, actions);
     this.hidden.addEventListener("change", () => void this.load(this.visible()));
     this.tree.addEventListener("click", (event) => {
       const path = (event.target as Element).closest<HTMLElement>("[data-path]")?.dataset.path;
       if (path !== undefined) void this.select(path);
+    });
+    this.explorer.addEventListener("click", () => {
+      // ファイルのときは、そのファイルのあるフォルダを表示する
+      void this.open((selected, project) =>
+        ipc.openInExplorer(project, this.entry(selected)?.is_folder ? selected : parent(selected)),
+      );
+    });
+    this.app.addEventListener("click", () => {
+      void this.open((selected, project) => ipc.openWithDefaultApp(project, selected));
+    });
+    this.path.addEventListener("click", () => {
+      const { selected } = this.state;
+      const tab = this.workspace.session?.tab_id;
+      if (selected !== null && tab !== undefined) this.input(tab, pathInput(selected));
     });
   }
 
@@ -62,7 +87,10 @@ export class FolderPanel {
   render(): void {
     if (!this.shown) return;
     const { project } = this.workspace;
-    if (project === this.project) return;
+    if (project === this.project) {
+      this.update();
+      return;
+    }
     this.project = project;
     this.lists = new Map();
     this.root.textContent = project?.path ?? "";
@@ -96,6 +124,7 @@ export class FolderPanel {
   private async select(path: string): Promise<void> {
     const { state } = this;
     state.selected = path;
+    this.problem.textContent = "";
     if (this.entry(path)?.is_folder) {
       if (state.folders.delete(path)) void this.watch();
       else {
@@ -163,7 +192,35 @@ export class FolderPanel {
     const focused = this.tree.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.path : null;
     this.tree.replaceChildren(...this.rows(ROOT, 0));
     this.tree.scrollTop = scrollTop;
+    this.update();
     if (focused != null) this.tree.querySelector<HTMLElement>(`[data-path="${CSS.escape(focused)}"]`)?.focus();
+  }
+
+  /** ボタンの有効と無効。入力待ちの間は、文字が許可の選択になるため、パスを入力しない。 */
+  private update(): void {
+    const { selected } = this.state;
+    const session = this.workspace.session;
+    const { state, alive } = this.workspace.status(session?.tab_id ?? 0);
+    const why = !session ? "" : !alive ? FOLDER.ended : state === "waiting" ? FOLDER.waiting : "";
+    this.chosen.textContent = selected === null ? "一覧から項目を選択" : `選択中：${selected}`;
+    this.explorer.disabled = selected === null;
+    this.app.disabled = selected === null || this.entry(selected)?.is_folder !== false;
+    this.path.disabled = selected === null || !session || why !== "";
+    if (this.why.textContent !== why) this.why.textContent = why;
+    this.why.hidden = why === "";
+    this.problem.hidden = this.problem.textContent === "";
+  }
+
+  private async open(run: (selected: string, project: string) => Promise<void>): Promise<void> {
+    const { project } = this;
+    const { selected } = this.state;
+    if (!project || selected === null) return;
+    const failed = await run(selected, project.path).then(
+      () => false,
+      () => true,
+    );
+    this.problem.textContent = failed ? `「${selected}」を表示できません。` : "";
+    this.update();
   }
 
   private rows(folder: string, depth: number): HTMLElement[] {
