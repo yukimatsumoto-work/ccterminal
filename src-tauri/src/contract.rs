@@ -38,6 +38,7 @@ names!(LoadResult { Ok, None, Broken });
 names!(Source {
     Restore,
     Closed,
+    History,
     Ended
 });
 names!(OpenResult {
@@ -134,7 +135,7 @@ items! {
     SaveFailed { message: String }
 }
 
-/// 再開の対象。復元と開き直しはセッションの番号、一覧からの再開は会話の番号。
+/// 再開の対象。復元と開き直しはセッションの番号、一覧と履歴からの再開は会話の番号。
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum Target {

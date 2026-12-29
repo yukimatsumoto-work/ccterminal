@@ -1,6 +1,6 @@
 use ccterminal_lib::record::Record::{self, Found, Missing, Unknown};
 use ccterminal_lib::resume::Decision::{Ask, Fork, Gone, New, Resume};
-use ccterminal_lib::resume::Source::{Closed, Ended, Restore};
+use ccterminal_lib::resume::Source::{Closed, Ended, History, Restore};
 use ccterminal_lib::resume::{decide, fork_name, Decision, Situation};
 
 #[test]
@@ -39,6 +39,22 @@ fn decision_table() {
                 };
                 assert_eq!(decide(source, situation, allow_fork), fork, "{name}");
             }
+        }
+    }
+}
+
+/// 履歴からの再開は、閉じたセッションの一覧からの再開と同じ決め方。
+#[test]
+fn history_decides_like_closed() {
+    for record in [Found, Missing, Unknown] {
+        for bits in 0..8 {
+            let situation = Situation {
+                open_elsewhere: bits & 1 > 0,
+                record,
+                has_conversation: bits & 2 > 0,
+            };
+            let decided = |source| decide(source, situation, bits & 4 > 0);
+            assert_eq!(decided(History), decided(Closed), "{situation:?}");
         }
     }
 }

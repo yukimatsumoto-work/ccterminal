@@ -9,8 +9,17 @@ pub enum Source {
     Restore,
     /// 閉じたセッションの一覧からの再開。
     Closed,
+    /// フォルダの履歴からの再開。
+    History,
     /// CLI の終了後の開き直し。
     Ended,
+}
+
+impl Source {
+    /// 開始画面の一覧から選んだ会話。新しいタブで開く。
+    pub fn is_listed(self) -> bool {
+        matches!(self, Source::Closed | Source::History)
+    }
 }
 
 /// 会話の状態。
@@ -56,12 +65,12 @@ pub fn decide(source: Source, situation: Situation, allow_fork: bool) -> Decisio
     }
     match (record, source) {
         (Record::Found, _) => Decision::Resume { retry_new: false },
-        (Record::Missing, Source::Closed) => Decision::Gone,
+        (Record::Missing, source) if source.is_listed() => Decision::Gone,
         (Record::Missing, _) => Decision::New {
             notice: has_conversation,
         },
         (Record::Unknown, source) => Decision::Resume {
-            retry_new: !has_conversation && source != Source::Closed,
+            retry_new: !has_conversation && !source.is_listed(),
         },
     }
 }

@@ -1,8 +1,8 @@
-// セッション開始画面。フォルダの選択と、閉じたセッションとフォルダの履歴の表示。
+// セッション開始画面。フォルダの選択と、閉じたセッションとフォルダの履歴からの再開。
 import { ask } from "./dialogs";
 import { el, icon } from "./frame";
 import * as ipc from "./ipc";
-import type { ClosedSession, ErrorKind, HistoryItem } from "./ipc";
+import type { ErrorKind, HistoryItem } from "./ipc";
 import type { Panes } from "./panes";
 import { closedAt, forkText, START } from "./text";
 import type { Workspace } from "./workspace";
@@ -27,6 +27,16 @@ export interface StartActions {
   opened(): void;
   /** 何も開始せずに、メイン画面へ戻る。 */
   cancel(): void;
+}
+
+/** 一覧から再開する会話。 */
+interface Listed {
+  source: "closed" | "history";
+  id: string;
+  /** 名前のない会話は null。 */
+  name: string | null;
+  path: string;
+  project?: string;
 }
 
 export class StartScreen {
@@ -137,9 +147,9 @@ export class StartScreen {
     });
   }
 
-  private async reopen(item: ClosedSession, allow_fork = false): Promise<void> {
+  private async reopen(item: Listed, allow_fork = false): Promise<void> {
     const pane = this.panes.create();
-    const target = { source: "closed", target_id: item.conversation_id } as const;
+    const target = { source: item.source, target_id: item.id };
     try {
       const opened = await pane.open((size, output) => ipc.openSavedSession({ ...target, allow_fork, ...size }, output));
       if (opened.result === "open_elsewhere") {
@@ -150,16 +160,19 @@ export class StartScreen {
       const { tab_id, name, state, reason } = opened;
       this.panes.add(pane);
       this.workspace.started(tab_id, state, reason);
-      this.workspace.add(item.project_path, { tab_id, name }, item.project_name);
+      this.workspace.add(item.path, { tab_id, name }, item.project);
       this.actions.opened();
     } catch (error) {
       pane.dispose();
       const kind = ipc.errorKind(error);
-      if (kind === "record_missing") {
-        this.sayClosed(START.recordMissing(item.name), true);
+      if (kind === "record_missing" && item.source === "history") {
+        await this.showHistory(item.path);
+        this.sayClosed(START.historyMissing, true);
+      } else if (kind === "record_missing") {
+        this.sayClosed(START.recordMissing(item.name ?? ""), true);
         await this.refresh();
-        await this.select(item.project_path, this.visit, true);
-      } else if (kind === "folder_not_found") this.sayClosed(START.closedFolderMissing(item.project_path), true);
+        await this.select(item.path, this.visit, true);
+      } else if (kind === "folder_not_found") this.sayClosed(START.closedFolderMissing(item.path), true);
       else this.sayClosed(startMessage(kind), true);
     }
   }
@@ -169,8 +182,8 @@ export class StartScreen {
     const reading = ++this.reading;
     const { items } = await ipc.listClosedSessions().catch(() => ({ items: [] }));
     if (reading !== this.reading) return;
-    const rows = items.map((item) =>
-      this.row([item.project_name, item.name], item.closed_at, () => this.reopen(item)),
+    const rows = items.map(({ conversation_id: id, name, project_name: project, project_path: path, closed_at }) =>
+      this.row([project, name], closed_at, { source: "closed", id, name, path, project }),
     );
     this.fill("閉じたセッション", ["プロジェクト", "セッション", "閉じた日時"], rows, START.empty);
   }
@@ -179,22 +192,24 @@ export class StartScreen {
   private async showHistory(path: string): Promise<void> {
     const reading = ++this.reading;
     this.sayClosed(HISTORY_GUIDE);
-    this.fillHistory([], START.historyReading);
+    this.fillHistory(path, [], START.historyReading);
     const found = await ipc.listHistory(path).catch(() => null);
-    if (reading === this.reading) this.fillHistory(found?.items ?? [], START.historyEmpty);
+    if (reading === this.reading) this.fillHistory(path, found?.items ?? [], START.historyEmpty);
   }
 
-  private fillHistory(items: HistoryItem[], empty: string): void {
-    const rows = items.map((item) => this.row([item.name ?? item.last_prompt ?? "―"], item.last_used));
+  private fillHistory(path: string, items: HistoryItem[], empty: string): void {
+    const rows = items.map(({ conversation_id: id, name, last_prompt, last_used }) =>
+      this.row([name ?? last_prompt ?? "―"], last_used, { source: "history", id, name, path }),
+    );
     this.fill("このフォルダの履歴", ["名前", "最後に使った日時"], rows, empty);
   }
 
-  private row(texts: string[], date: string, open?: () => Promise<void>): HTMLButtonElement {
+  private row(texts: string[], date: string, item: Listed): HTMLButtonElement {
     const cells = texts.map((text) => el("span", { title: text }, text));
     const row = el("button", { class: cells.length === 1 ? "cr two" : "cr" }, ...cells);
     row.append(el("span", { class: "w" }, closedAt(date)));
     row.disabled = this.busy;
-    if (open) row.addEventListener("click", () => void this.locked(open));
+    row.addEventListener("click", () => void this.locked(() => this.reopen(item)));
     return row;
   }
 

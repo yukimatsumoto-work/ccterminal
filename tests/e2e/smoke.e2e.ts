@@ -1,4 +1,4 @@
-import { mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { createHome, type Home, launch, type Running } from "./driver";
@@ -127,4 +127,39 @@ test("main_flow", async () => {
   await app.browser.keys("Enter");
   await until(SCREENS, (found) => found.some((screen) => screen.includes("受信: 続き")));
   expect(running()).toBe(2);
+});
+
+test("history_flow", async () => {
+  // ほかのターミナルでの会話の記録。名前のある会話と、最後の指示だけの会話
+  const place = join(home.claude, "projects", "other");
+  mkdirSync(place, { recursive: true });
+  const record = (id: string, hour: number, last: object) => {
+    const first = { type: "user", cwd: folder, entrypoint: "cli", timestamp: `2026-12-29T0${hour}:00:00.000Z` };
+    writeFileSync(join(place, `${id}.jsonl`), [first, last].map((row) => `${JSON.stringify(row)}\n`).join(""));
+  };
+  const named = "aaaaaaaa-1111-4111-8111-111111111111";
+  const unnamed = "bbbbbbbb-1111-4111-8111-111111111111";
+  record(named, 2, { type: "ai-title", aiTitle: "貸出一覧の修正" });
+  record(unnamed, 1, { type: "last-prompt", lastPrompt: "棚卸しの手順をまとめて" });
+
+  const rows = ".clist .cr span:first-child";
+  const open = async (name: string) => {
+    await click(".sub > .btn");
+    await until(".start h1", (found) => found[0] === "セッション開始");
+    await click(".pick .btn");
+    await until(".start h2", (found) => found[0] === "このフォルダの履歴");
+    await until(rows, (found) => found.includes(name));
+    await app.browser.execute((name) => {
+      const cells = [...document.querySelectorAll<HTMLElement>(".clist .cr")];
+      cells.find((row) => row.firstElementChild!.textContent === name)!.click();
+    }, name);
+  };
+  await choose(folder);
+  await open("貸出一覧の修正");
+  await until(TABS, (found) => found.at(-1) === "貸出一覧の修正");
+  await until(SCREENS, (found) => found.some((screen) => screen.includes(`再開: ${named}`)));
+  await open("棚卸しの手順をまとめて");
+  await until(TABS, (found) => found.at(-1) === "セッション 3");
+  await until(SCREENS, (found) => found.some((screen) => screen.includes(`再開: ${unnamed}`)));
+  expect(JSON.stringify(saved())).not.toContain("棚卸し");
 });

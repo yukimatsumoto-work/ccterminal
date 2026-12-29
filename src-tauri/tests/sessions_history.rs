@@ -1,12 +1,14 @@
 //! フォルダの履歴の一覧と、履歴からの再開。先に `npm run fake` で、試験用の代役をビルドする。
 
 use ccterminal_lib::claude::{Claude, TIMEOUT};
-use ccterminal_lib::contract::HistoryItem;
+use ccterminal_lib::contract::{
+    Error, HistoryItem, Mode, OpenResult, OpenSavedSession, Opened, Source, Target,
+};
 use ccterminal_lib::sessions::{Place, Sessions, QUERY_WAIT};
 use ccterminal_lib::store::{ClosedSession, Layout, Project, Session, Settings, Store};
 use serde_json::{json, Value};
-use std::fs;
 use std::path::{Path, PathBuf};
+use std::{fs, process};
 use tempfile::TempDir;
 
 const NAMED: &str = "11111111-1111-4111-8111-111111111111";
@@ -101,6 +103,31 @@ impl Test {
     fn list(&self) -> Vec<HistoryItem> {
         self.sessions.history(&self.folder)
     }
+
+    fn open(&self, id: &str, allow_fork: bool) -> Result<Opened, Error> {
+        let request = OpenSavedSession {
+            source: Source::History,
+            target_id: Target::Conversation(id.into()),
+            allow_fork,
+            cols: 80,
+            rows: 24,
+        };
+        self.sessions.open(request, Box::new(|_| {}))
+    }
+
+    /// ほかのターミナルで開いている状態にする。
+    fn open_elsewhere(&self, id: &str) {
+        let live = self.root.path().join("claude/live");
+        fs::create_dir_all(&live).unwrap();
+        let row = json!({"pid": process::id(), "sessionId": id}).to_string();
+        fs::write(live.join(format!("{id}.json")), row).unwrap();
+    }
+
+    /// 設定ファイルの中身と、そのままの文字。
+    fn saved(&self) -> (Value, String) {
+        let text = fs::read_to_string(self.root.path().join("settings/settings.json")).unwrap();
+        (serde_json::from_str(&text).unwrap(), text)
+    }
 }
 
 #[test]
@@ -120,4 +147,79 @@ fn list_history_items() {
     ];
     assert_eq!(test.list(), expected);
     assert!(test.sessions.history(test.root.path()).is_empty());
+}
+
+#[test]
+fn open_history_resumes() {
+    let test = Test::new();
+    test.list();
+    // 名前のある会話、名前のない会話、このアプリで閉じた会話
+    let cases = [
+        (NAMED, "画面修正"),
+        (UNNAMED, "セッション 2"),
+        (CLOSED, "付けた名前"),
+    ];
+    for (at, (id, name)) in cases.into_iter().enumerate() {
+        let opened = test.open(id, false).unwrap();
+        assert_eq!(
+            (opened.result, opened.mode),
+            (OpenResult::Started, Some(Mode::Resumed))
+        );
+        assert_eq!(opened.name.as_deref(), Some(name));
+        let (saved, text) = test.saved();
+        let session = &saved["projects"][0]["sessions"][at + 1];
+        assert_eq!(session["conversation_id"], id);
+        assert_eq!(session["name"], name);
+        assert_eq!(session["has_conversation"], true);
+        // 最後の指示の文は、保存しない
+        assert!(!text.contains("棚卸し"), "{text}");
+    }
+    let (saved, _) = test.saved();
+    assert_eq!(saved["projects"].as_array().unwrap().len(), 1);
+    assert_eq!(saved["closed_sessions"], json!([]));
+    assert!(test.list().is_empty());
+}
+
+#[test]
+fn open_history_forks() {
+    let test = Test::new();
+    test.list();
+    let before = test.saved().1;
+    for (id, name) in [(NAMED, "画面修正（分岐）"), (UNNAMED, "セッション 2")] {
+        test.open_elsewhere(id);
+        let asked = test.open(id, false).unwrap();
+        assert_eq!(asked.result, OpenResult::OpenElsewhere);
+        if id == NAMED {
+            assert_eq!(test.saved().1, before);
+        }
+        let opened = test.open(id, true).unwrap();
+        assert_eq!(opened.mode, Some(Mode::Forked));
+        assert_eq!(opened.name.as_deref(), Some(name));
+    }
+    let (saved, text) = test.saved();
+    let sessions = saved["projects"][0]["sessions"].as_array().unwrap();
+    assert!(sessions
+        .iter()
+        .all(|s| s["conversation_id"] != NAMED && s["conversation_id"] != UNNAMED));
+    assert!(!text.contains("棚卸し"), "{text}");
+}
+
+#[test]
+fn open_history_refused() {
+    let test = Test::new();
+    let before = test.saved().1;
+    // 履歴として表示していない番号は、受け付けない
+    assert_eq!(test.open(NAMED, true), Err(Error::RecordMissing));
+    test.list();
+    assert_eq!(test.open(OPEN, true), Err(Error::RecordMissing));
+    assert_eq!(test.open("--help", true), Err(Error::RecordMissing));
+    // 表示した後に、記録が消えた
+    let record = format!("claude/projects/x/{NAMED}.jsonl");
+    fs::remove_file(test.root.path().join(record)).unwrap();
+    assert_eq!(test.open(NAMED, false), Err(Error::RecordMissing));
+    assert_eq!(test.saved().1, before);
+    // 表示した後に、フォルダがなくなった
+    fs::remove_dir(&test.folder).unwrap();
+    assert_eq!(test.open(UNNAMED, false), Err(Error::FolderNotFound));
+    assert_eq!(test.saved().1, before);
 }

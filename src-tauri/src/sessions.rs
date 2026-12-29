@@ -99,6 +99,8 @@ struct Data {
     /// 画面に渡したセッションの番号と、会話の番号。
     tabs: BTreeMap<u32, String>,
     last_tab: u32,
+    /// 画面に渡した履歴の、会話の番号とフォルダと名前。保存しない。
+    shown: BTreeMap<String, (PathBuf, Option<String>)>,
     /// 起動した CLI。終了した後も、開き直すか閉じるまで残る。
     live: BTreeMap<u32, Arc<Live>>,
 }
@@ -133,7 +135,8 @@ struct Opening {
 /// 再開するセッションの、保存データの内容。
 struct Saved {
     id: String,
-    name: String,
+    /// 履歴の名前のない会話は None。連番の名前を付ける。
+    name: Option<String>,
     has_conversation: bool,
     folder: PathBuf,
     /// 一覧からの再開のときの、閉じた時点のプロジェクト名。
@@ -366,6 +369,7 @@ impl Sessions {
         let source = match request.source {
             contract::Source::Restore => Source::Restore,
             contract::Source::Closed => Source::Closed,
+            contract::Source::History => Source::History,
             contract::Source::Ended => Source::Ended,
         };
         let saved = self.data().saved(source, &request.target_id);
@@ -401,7 +405,7 @@ impl Sessions {
                 return Err(Error::RecordMissing);
             }
             Decision::Fork => {
-                name = resume::fork_name(&saved.name);
+                name = saved.name.as_deref().map(resume::fork_name);
                 let (from, id) = (saved.id.clone(), new_id());
                 (Mode::Forked, Start::Fork { from, id })
             }
@@ -439,15 +443,14 @@ impl Sessions {
             retry_new,
         };
         let started = self.launch(opening, output, |data, tab_id| {
-            if source != Source::Closed {
-                data.replace(tab_id, id, Some(&name), has_conversation);
-                return name;
+            if !source.is_listed() {
+                data.replace(tab_id, id, name.as_deref(), has_conversation);
+                return name.unwrap_or_default();
             }
             if mode == Mode::Resumed {
                 data.remove_closed(&id);
             }
-            let name =
-                data.add_session(tab_id, id.clone(), &saved.folder, Some(name), saved.project);
+            let name = data.add_session(tab_id, id.clone(), &saved.folder, name, saved.project);
             data.replace(tab_id, id, None, has_conversation);
             name
         })?;
@@ -706,7 +709,7 @@ impl Sessions {
     /// フォルダの履歴。このアプリで開いている会話は除く。
     pub fn history(&self, folder: &Path) -> Vec<HistoryItem> {
         let mut found = record::history(&self.0.place.records, folder);
-        let data = self.data();
+        let mut data = self.data();
         let projects = data.settings.projects.iter();
         let open: Vec<_> = projects.flat_map(|project| &project.sessions).collect();
         found.retain(|item| !open.iter().any(|s| s.conversation_id == item.id));
@@ -722,7 +725,12 @@ impl Sessions {
                 last_used: item.last_used.format(&Rfc3339).unwrap_or_default(),
             }
         });
-        items.collect()
+        let items: Vec<_> = items.collect();
+        for item in &items {
+            let about = (folder.to_owned(), item.name.clone());
+            data.shown.insert(item.conversation_id.clone(), about);
+        }
+        items
     }
 
     /// CLI を停止し、管理から外す。この後は、画面にも Windows にも知らせない。
@@ -902,17 +910,27 @@ impl Data {
                 let row = rows.find(|row| row.conversation_id == *id)?;
                 Some(Saved {
                     id: id.clone(),
-                    name: row.name.clone(),
+                    name: Some(row.name.clone()),
                     has_conversation: true,
                     folder: row.project_path.clone(),
                     project: Some(row.project_name.clone()),
+                })
+            }
+            (Source::History, Target::Conversation(id)) => {
+                let (folder, name) = self.shown.get(id)?.clone();
+                Some(Saved {
+                    id: id.clone(),
+                    name,
+                    has_conversation: true,
+                    folder,
+                    project: None,
                 })
             }
             (Source::Restore | Source::Ended, Target::Tab(tab_id)) => {
                 let (project, session) = self.find(*tab_id)?;
                 Some(Saved {
                     id: session.conversation_id.clone(),
-                    name: session.name.clone(),
+                    name: Some(session.name.clone()),
                     has_conversation: session.has_conversation,
                     folder: project.path.clone(),
                     project: None,

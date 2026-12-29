@@ -68,9 +68,9 @@ interface OpenSize {
   cols: number;
   rows: number;
 }
-/** 復元と開き直しはセッションの番号、一覧からの再開は会話の番号で指定する。 */
+/** 復元と開き直しはセッションの番号、一覧と履歴からの再開は会話の番号で指定する。 */
 export type OpenSavedSession = OpenSize &
-  ({ source: "restore" | "ended"; target_id: number } | { source: "closed"; target_id: string });
+  ({ source: "restore" | "ended"; target_id: number } | { source: "closed" | "history"; target_id: string });
 /** 開始したときは、mode、tab_id、name、state が必ずある。 */
 export type Opened =
   | {

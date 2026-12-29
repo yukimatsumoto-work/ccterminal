@@ -261,3 +261,57 @@ test("history_stale_result", async () => {
   await settled();
   expect([heading(), names()]).toEqual(["閉じたセッション", []]);
 });
+
+test("history_reopen", async () => {
+  let items = [item("画面修正"), item(null, "指示の文"), item("消えた会話")];
+  handlers.list_history = () => ({ items });
+  const elsewhere = { mode: null, notice: null, tab_id: null, name: null, state: null, reason: null };
+  handlers.open_saved_session = ({ target_id, allow_fork }) => {
+    if (target_id === "id-消えた会話") {
+      items = items.slice(0, 2);
+      throw "record_missing";
+    }
+    if (target_id === "id-指示の文" && !allow_fork) return { ...elsewhere, result: "open_elsewhere" };
+    const forked = target_id === "id-指示の文";
+    return {
+      result: "started",
+      mode: forked ? "forked" : "resumed",
+      notice: null,
+      tab_id: forked ? 8 : 7,
+      name: forked ? "セッション 2" : "画面修正",
+      state: "done",
+      reason: null,
+    };
+  };
+
+  // 記録が消えた会話は、案内を出して一覧を更新する。開始はできる
+  await press("フォルダ選択");
+  await press("消えた会話");
+  expect(guide()).toBe("この会話は、記録が消えているため再開できません。同じフォルダで、新しく開始できます。");
+  expect(host.querySelector(".cmsg")!.className).toContain("bad");
+  expect([heading(), names(), button("開始").disabled]).toEqual([
+    "このフォルダの履歴",
+    ["画面修正", "指示の文"],
+    false,
+  ]);
+
+  // 会話の続きから再開する
+  await press("画面修正");
+  expect(calls.filter(([command]) => command === "open_saved_session").at(-1)![1]).toMatchObject({
+    source: "history",
+    target_id: "id-画面修正",
+    allow_fork: false,
+  });
+  expect(actions.opened).toHaveBeenCalledTimes(1);
+  expect([workspace.project!.path, workspace.session]).toEqual([FOLDER, { tab_id: 7, name: "画面修正" }]);
+
+  // ほかで開いている名前のない会話は、同意したときだけ分岐する。最後の指示の文は、名前に使わない
+  await press("指示の文");
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+  expect(dialog.textContent).toContain("この会話は、ほかのターミナルで開いています。");
+  expect(dialog.textContent).toContain("新しい名前：「セッション 2」などの連番");
+  dialog.querySelectorAll("button")[1]!.click();
+  await settled();
+  expect(actions.opened).toHaveBeenCalledTimes(2);
+  expect(workspace.session).toEqual({ tab_id: 8, name: "セッション 2" });
+});

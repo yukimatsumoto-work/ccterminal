@@ -41,12 +41,13 @@ export function exitText(counts: Record<State, number>): DialogText | null {
   return { title: "ccterminal の終了", body, cancel: CANCEL, ok: "終了" };
 }
 
-export function forkText(name: string): DialogText {
+/** `name` が null のときは、名前のない会話。 */
+export function forkText(name: string | null): DialogText {
   return {
     title: "ほかのターミナルで開いている会話",
     body: [
-      `「${name}」は、ほかのターミナルで開いています。ここでは、分かれた会話として開始します。元の会話とは混ざりません。`,
-      `新しい名前：${name}（分岐）`,
+      `${name === null ? "この会話" : `「${name}」`}は、ほかのターミナルで開いています。ここでは、分かれた会話として開始します。元の会話とは混ざりません。`,
+      `新しい名前：${name === null ? "「セッション 2」などの連番" : `${name}（分岐）`}`,
     ],
     cancel: CANCEL,
     ok: "分かれた会話で開始",
@@ -110,6 +111,7 @@ export const START = {
   spawn_failed: "Claude Code を起動できません。ターミナルで claude を実行し、動作を確認してください。",
   recordMissing: (name: string) =>
     `「${name}」は会話の記録が消えているため再開できず、一覧から消去しました。同じフォルダで、新しく開始できます。`,
+  historyMissing: "この会話は、記録が消えているため再開できません。同じフォルダで、新しく開始できます。",
   closedFolderMissing: (path: string) => `フォルダが見つからないため、再開できません：${path}`,
   empty: "閉じたセッションなし",
   historyEmpty: "履歴はありません",
