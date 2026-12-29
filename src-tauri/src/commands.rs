@@ -16,7 +16,7 @@ use std::env;
 use std::path::{Path, PathBuf};
 use std::thread;
 use tauri::ipc::{Channel, CommandArg, CommandItem, InvokeBody, InvokeError, Response};
-use tauri::{AppHandle, Emitter, Runtime, State, WebviewWindow};
+use tauri::{AppHandle, Emitter, Manager, Runtime, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
 /// 命令の引数の全体。項目名は `contract/commands.json` のとおり。
@@ -46,6 +46,15 @@ pub fn sessions<R: Runtime>(app: AppHandle<R>) -> Sessions {
     Sessions::new(place, Box::new(move |event| send(&app, event)))
 }
 
+/// ウィンドウを前面に出す。
+pub fn show_window<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(window) = app.get_webview_window("main") {
+        // 前面に出せないときも、Windows がタスクバーで知らせる
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
 /// 変化を画面に知らせる、フォルダの監視。
 pub fn watch<R: Runtime>(app: AppHandle<R>) -> Watch {
     Watch::new(move |folders| {
@@ -59,12 +68,12 @@ fn send<R: Runtime>(app: &AppHandle<R>, event: Event) {
         Event::SessionState(item) => app.emit("session_state", item),
         Event::SaveFailed(item) => app.emit("save_failed", item),
         Event::Notice {
-            tab_id: _,
+            tab_id,
             project,
             session,
             state,
         } => {
-            let app_id = app.config().identifier.clone();
+            let app = app.clone();
             // Windows の応答を待つ間も、出力の読み取りを止めない
             thread::spawn(move || {
                 let message = Message {
@@ -73,7 +82,11 @@ fn send<R: Runtime>(app: &AppHandle<R>, event: Event) {
                     state,
                 };
                 // 通知を使えなくても、状態は画面で分かる
-                let _ = notify::show(&app_id, &message, || {});
+                let clicked = app.clone();
+                let _ = notify::show(&app.config().identifier, &message, move || {
+                    show_window(&clicked);
+                    let _ = clicked.emit("focus_session", Tab { tab_id });
+                });
             });
             Ok(())
         }

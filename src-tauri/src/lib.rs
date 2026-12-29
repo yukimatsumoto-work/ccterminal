@@ -22,6 +22,10 @@ use tauri::Manager;
 /// アプリを起動し、終了まで待つ。
 pub fn run() {
     tauri::Builder::default()
+        // 2つ目の起動をできるだけ早く止めるため、最初に登録する
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            commands::show_window(app);
+        }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {

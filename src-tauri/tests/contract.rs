@@ -177,3 +177,25 @@ fn names_match_contract() {
         assert_eq!(kind.trim_end_matches('?'), names.join("|"), "{place}");
     }
 }
+
+#[test]
+fn registered_commands_match() {
+    let source = include_str!("../src/lib.rs");
+    let list = source.split_once("generate_handler![").unwrap().1;
+    let list = list.split_once(']').unwrap().0;
+    let registered: Vec<_> = list
+        .split(',')
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(|name| name.strip_prefix("commands::").unwrap().to_owned())
+        .collect();
+    assert_eq!(registered.len(), 16);
+    let contract = contract();
+    let listed: BTreeSet<_> = contract["commands"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .cloned()
+        .collect();
+    assert_eq!(registered.into_iter().collect::<BTreeSet<_>>(), listed);
+}
