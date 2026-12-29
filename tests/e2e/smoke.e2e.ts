@@ -183,3 +183,31 @@ test("closed_just_now", async () => {
   await until(".start h2", (found) => found[0] === "このフォルダの履歴");
   await until(".clist .cr span:first-child", (found) => found.includes("貸出一覧の修正"));
 });
+
+test("split_keeps_bottom", async () => {
+  writeFileSync(join(home.claude, "agents_delay_ms"), "0");
+  await start();
+  await until(SCREENS, (found) => found.some((screen) => screen.includes("開始:")));
+  const name = (await texts('.stab[aria-selected="true"] .n'))[0]!;
+  // 1つだけの表示には入り、3分割の上の段には入りきらない長さの会話
+  for (let count = (await texts(SCREENS)).length; count > 1; count--) {
+    await click(".pane:not([hidden]):not(.on) .pane-h .x");
+    await until(SCREENS, (found) => found.length === count - 1);
+  }
+  await app.browser.pause(300);
+  await click(".pane.on .pane-h");
+  for (let line = 1; line <= 25; line++) {
+    await app.browser.keys([...`会話${line}`, "Enter"]);
+    await until(SCREENS, ([screen]) => screen!.includes(`受信: 会話${line}`));
+  }
+
+  // 2分割からのセッションの追加では、隠れた後の再表示と同時に縮む。それでも最後の行が見える
+  await click(".sub .right .btn:first-child");
+  await until(SCREENS, (found) => found.length === 2);
+  await app.browser.pause(300);
+  await start();
+  await until(SCREENS, (found) => found.length === 3);
+  await app.browser.pause(500);
+  const at = (await texts(".pane-h > span:not(.st, .mark)")).indexOf(name);
+  expect((await texts(SCREENS))[at]).toContain("受信: 会話25");
+});
