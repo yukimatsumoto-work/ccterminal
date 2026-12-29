@@ -49,7 +49,7 @@ const visible = () =>
   [...host.querySelectorAll<HTMLElement>(".pane:not([hidden])")]
     .sort((a, b) => Number(a.style.order) - Number(b.style.order))
     .map((pane) => [pane.getAttribute("aria-label"), pane.style.gridColumn]);
-const divider = (side: "v" | "h") => host.querySelector<HTMLElement>(`.div.${side}`)!;
+const divider = (side: "v" | "h" | "c") => host.querySelector<HTMLElement>(`.div.${side}`)!;
 const element = (tab: number) => panes.get(tab)!.element;
 const settled = () => new Promise((done) => setTimeout(done));
 
@@ -101,6 +101,32 @@ test("ratio_clamped", () => {
   window.dispatchEvent(new PointerEvent("pointermove", { clientY: 350 }));
   expect(layout.row_ratio).toBe(0.2);
   expect(actions.changed).toHaveBeenCalledTimes(2);
+});
+
+test("cross_moves_both", () => {
+  // 3分割（T字）と4分割（十字）の交わる点で、幅と高さを同時に変える
+  for (const count of [3, 4]) {
+    host.replaceChildren();
+    vi.clearAllMocks();
+    show(4, count);
+    const { layout } = workspace.project!;
+    const cross = divider("c");
+    expect([cross.hidden, cross.style.left, cross.style.top]).toEqual([false, "50%", "50%"]);
+    drag(cross, 400, 470);
+    expect([layout.col_ratio, layout.row_ratio]).toEqual([0.3, 0.7]);
+    expect([cross.style.left, cross.style.top]).toEqual(["30%", "70%"]);
+    expect([divider("v").style.left, divider("h").style.top]).toEqual(["30%", "70%"]);
+    expect(actions.changed).not.toHaveBeenCalled();
+    window.dispatchEvent(new PointerEvent("pointermove", { clientX: 5000, clientY: -100 }));
+    release();
+    expect([layout.col_ratio, layout.row_ratio]).toEqual([0.8, 0.2]);
+    expect(actions.changed).toHaveBeenCalledTimes(1);
+  }
+  // 交わる点がない2分割では、表示しない
+  workspace.unsplit(4);
+  workspace.unsplit(3);
+  panes.render();
+  expect([divider("v").hidden, divider("c").hidden]).toEqual([false, true]);
 });
 
 test("unsplit_keeps_session", async () => {

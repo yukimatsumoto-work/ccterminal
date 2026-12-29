@@ -141,12 +141,13 @@ export interface PaneActions {
   reopen(tab: number): void;
 }
 
-const SIDES = { col_ratio: "v", row_ratio: "h" } as const;
-type Side = keyof typeof SIDES;
+type Side = "col_ratio" | "row_ratio";
 
 export class Panes {
   private readonly panes = new Map<number, Pane>();
   private readonly dividers: Record<Side, HTMLElement>;
+  /** 境界の交わる点。幅と高さを同時に変える。 */
+  private readonly cross = this.divider("c", ["col_ratio", "row_ratio"]);
   private dragging = false;
 
   constructor(
@@ -154,8 +155,8 @@ export class Panes {
     private readonly workspace: Workspace,
     private readonly actions: PaneActions,
   ) {
-    this.dividers = { col_ratio: this.divider("col_ratio"), row_ratio: this.divider("row_ratio") };
-    host.append(...Object.values(this.dividers));
+    this.dividers = { col_ratio: this.divider("v", ["col_ratio"]), row_ratio: this.divider("h", ["row_ratio"]) };
+    host.append(this.cross, ...Object.values(this.dividers));
     let timer: ReturnType<typeof setTimeout> | undefined;
     // ウィンドウの大きさの変更の間は、最後の大きさだけを伝える
     new ResizeObserver(() => {
@@ -249,10 +250,13 @@ export class Panes {
     column.style.bottom = panes.length === 3 ? `${(1 - row_ratio) * 100}%` : "";
     row.hidden = panes.length < 3;
     row.style.top = `${row_ratio * 100}%`;
+    this.cross.hidden = row.hidden;
+    this.cross.style.left = column.style.left;
+    this.cross.style.top = row.style.top;
   }
 
-  private divider(side: Side): HTMLElement {
-    const divider = el("div", { class: `div ${SIDES[side]}`, hidden: true });
+  private divider(kind: "v" | "h" | "c", sides: Side[]): HTMLElement {
+    const divider = el("div", { class: `div ${kind}`, hidden: true });
     divider.addEventListener("pointerdown", (event) => {
       if (event.button !== 0) return;
       event.preventDefault();
@@ -260,7 +264,8 @@ export class Panes {
       const stop = new AbortController();
       const move = ({ clientX, clientY }: PointerEvent) => {
         const { left, top, width, height } = this.host.getBoundingClientRect();
-        this.workspace.setRatio(side, side === "col_ratio" ? (clientX - left) / width : (clientY - top) / height);
+        const ratios = { col_ratio: (clientX - left) / width, row_ratio: (clientY - top) / height };
+        for (const side of sides) this.workspace.setRatio(side, ratios[side]);
         this.place();
       };
       const end = () => {
