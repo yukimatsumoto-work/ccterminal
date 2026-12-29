@@ -1,0 +1,34 @@
+{
+  "name": "ccterminal",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "tauri": "tauri",
+    "rs": "cargo test --manifest-path src-tauri/Cargo.toml",
+    "fake": "cargo build --manifest-path src-tauri/Cargo.toml --example fake_claude",
+    "ui": "vitest run --reporter=verbose --passWithNoTests",
+    "e2e": "vitest run --config vitest.e2e.config.ts --reporter=verbose",
+    "app:test": "tauri build --debug --no-bundle --config src-tauri/tauri.test.conf.json"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "2.13.0",
+    "@xterm/addon-fit": "0.11.0",
+    "@xterm/xterm": "6.0.0"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.13.1",
+    "@types/node": "24.19.5",
+    "jsdom": "31.3.0",
+    "typescript": "7.1.2",
+    "vite": "8.4.6",
+    "vitest": "5.1.2",
+    "webdriverio": "10.2.0"
+  },
+  "allowScripts": {
+    "edgedriver": false,
+    "geckodriver": false
+  }
+}

@@ -1,0 +1,13 @@
+# 依存と生成物
+node_modules/
+dist/
+src-tauri/target/
+src-tauri/gen/
+
+# 取得した部品と試験の道具
+src-tauri/conpty/
+.tools/
+
+# 管理の対象外（使い捨ての試作、構想の画像）
+/prototype/
+/20261227_214320.jpg
