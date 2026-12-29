@@ -1,5 +1,6 @@
 //! ccterminal の Rust 側の処理。
 
+pub mod job;
 pub mod osc;
 pub mod pty;
 

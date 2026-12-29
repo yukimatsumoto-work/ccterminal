@@ -1,5 +1,6 @@
 //! 擬似端末での CLI の起動と、出力の読み取り。
 
+use crate::job;
 use crate::osc::{Notice, Parser, REPLY};
 use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
 use std::ffi::OsString;
@@ -87,6 +88,10 @@ impl Pty {
             .spawn_command(command)
             .map_err(io::Error::other)?;
         drop(pair.slave);
+        if let Some(process) = child.as_raw_handle() {
+            // 失敗しても使用はできる。アプリの異常終了の後に CLI が残るだけ
+            let _ = job::tie_to_app(process);
+        }
 
         let killer = Mutex::new(child.clone_killer());
         let pid = child.process_id();
