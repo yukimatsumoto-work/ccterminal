@@ -13,7 +13,14 @@
     "windows": [
       {
         "label": "main",
-        "title": "ccterminal"
+        "title": "ccterminal",
+        "width": 1288,
+        "height": 800,
+        "preventOverflow": true,
+        "center": true,
+        "decorations": false,
+        "dragDropEnabled": false,
+        "backgroundColor": "#101418"
       }
     ],
     "security": {

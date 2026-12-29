@@ -1,0 +1,170 @@
+/* 配色、文字の大きさ、余白の段階 */
+:root {
+  --color-bg: #101418;
+  --color-surface: #181D23;
+  --color-surface-high: #232A32;
+  --color-line: #3A444F;
+  --color-line-strong: #7A8794;
+  --color-text: #E6EAEE;
+  --color-text-sub: #A9B4BF;
+  --color-action: #E6EAEE;
+  --color-action-hover: #FFFFFF;
+  --color-action-active: #C3CBD3;
+  --color-run: #6CB6FF;
+  --color-run-bg: #15293D;
+  --color-wait: #F5A742;
+  --color-wait-bg: #3A2A10;
+  --color-done: #5FCB7F;
+  --color-done-bg: #15301E;
+  --color-error: #FF7B7B;
+  --color-error-bg: #3D1A1D;
+  --fs-12: 12px;
+  --fs-14: 14px;
+  --fs-16: 16px;
+  --fs-20: 20px;
+  --space-4: 4px;
+  --space-8: 8px;
+  --space-12: 12px;
+  --space-16: 16px;
+  --space-24: 24px;
+  --space-32: 32px;
+  --radius-4: 4px;
+  --radius-8: 8px;
+  --font-family: "BIZ UDGothic", "BIZ UDゴシック", "MS Gothic", Consolas, monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--color-bg);color:var(--color-text);font-family:var(--font-family);font-size:var(--fs-14);line-height:1.5}
+button,input{font:inherit;color:var(--color-text)}
+button{cursor:pointer;background:transparent;border:1px solid transparent;border-radius:var(--radius-4);padding:0}
+:focus-visible{outline:2px solid var(--color-text);outline-offset:-2px}
+[hidden]{display:none!important}
+#app{height:100%;display:flex;flex-direction:column}
+/* 上段：プロジェクト */
+.top{display:flex;align-items:stretch;height:44px;background:var(--color-surface-high);padding-left:var(--space-8);flex:none}
+.tabs{display:flex;min-width:0;overflow-x:auto;scrollbar-width:none}
+.top .tabs{align-items:flex-end}
+.wc{margin-left:auto;display:flex}
+.wc button{width:44px;border-radius:0;color:var(--color-text-sub)}
+.wc button:hover{background:var(--color-line);color:var(--color-text)}
+.wc button:active{background:var(--color-line-strong);color:var(--color-bg)}
+.tab{display:flex;align-items:center;gap:var(--space-8);white-space:nowrap;cursor:pointer;color:var(--color-text-sub);flex:none;user-select:none}
+.ptab{height:36px;padding:0 var(--space-16);border-radius:var(--radius-8) var(--radius-8) 0 0}
+.stab{height:32px;padding:0 var(--space-4) 0 var(--space-12);border-radius:var(--radius-4)}
+.tab:hover{color:var(--color-text);background:var(--color-line)}
+.tab:active{background:var(--color-surface)}
+.ptab[aria-selected=true]{background:var(--color-surface);color:var(--color-text);font-weight:700}
+.stab[aria-selected=true]{background:var(--color-surface-high);color:var(--color-text);font-weight:700}
+.tab.drop{outline:2px dashed var(--color-text-sub);outline-offset:-2px}
+.tab input{width:132px;height:24px;background:var(--color-bg);border:1px solid var(--color-line-strong);border-radius:var(--radius-4);padding:0 var(--space-4)}
+.mark{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:var(--radius-4);font-size:var(--fs-12);font-weight:700;flex:none;line-height:1}
+.mark.running{background:var(--color-run-bg);color:var(--color-run)}
+.mark.waiting{background:var(--color-wait);color:var(--color-bg)}
+.mark.done{background:var(--color-done-bg);color:var(--color-done)}
+.mark.error{background:var(--color-error);color:var(--color-bg)}
+.mark.none{background:var(--color-line-strong);color:var(--color-bg)}
+.x{width:24px;height:24px;color:var(--color-text-sub);display:inline-flex;align-items:center;justify-content:center;flex:none}
+.x svg,.ico svg{display:block}
+.x:hover{background:var(--color-line-strong);color:var(--color-bg)}
+.x:active{background:var(--color-action-active);color:var(--color-bg)}
+/* 下段：セッション */
+.sub{display:flex;align-items:center;gap:var(--space-8);height:48px;padding:0 var(--space-12);background:var(--color-surface);border-bottom:1px solid var(--color-line);flex:none}
+.sub .tabs{gap:var(--space-4)}
+.sub .right{margin-left:auto;display:flex;gap:var(--space-8);flex:none}
+.btn{height:32px;padding:0 var(--space-12);border:1px solid var(--color-line-strong);display:inline-flex;align-items:center;gap:var(--space-8);white-space:nowrap;flex:none;color:var(--color-text)}
+.btn:hover{background:var(--color-surface-high);border-color:var(--color-text)}
+.btn:active,.btn[aria-pressed=true]{background:var(--color-line);border-color:var(--color-text)}
+.btn:disabled{border-color:var(--color-line);color:var(--color-line-strong);background:transparent;cursor:not-allowed}
+.btn.primary{background:var(--color-action);border-color:var(--color-action);color:var(--color-bg);font-weight:700}
+.btn.primary:hover{background:var(--color-action-hover);border-color:var(--color-action-hover)}
+.btn.primary:active{background:var(--color-action-active);border-color:var(--color-action-active)}
+.btn.primary:disabled{background:var(--color-surface-high);border-color:var(--color-line);color:var(--color-line-strong)}
+.btn.plain{border-color:transparent;color:var(--color-text-sub)}
+.btn.plain:hover{color:var(--color-text);background:var(--color-surface-high)}
+.btn.big{height:40px;padding:0 var(--space-24)}
+.btn.stop{border-color:var(--color-error);color:var(--color-error)}
+.btn.stop:hover{background:var(--color-error-bg)}
+.btn.stop:active{background:var(--color-error);color:var(--color-bg)}
+/* 警告と案内の帯 */
+.band{display:flex;align-items:center;gap:var(--space-8);height:40px;padding:0 var(--space-12);background:var(--color-surface-high);border-bottom:1px solid var(--color-line-strong);flex:none}
+.band .btn{margin-left:auto}
+/* 分割表示 */
+.work{flex:1;display:flex;min-height:0}
+.panes{flex:1;min-width:0;display:grid;position:relative;background:var(--color-line)}
+.pane{min-width:0;min-height:0;display:flex;flex-direction:column;background:var(--color-bg);overflow:hidden}
+.pane-h{height:32px;display:flex;align-items:center;gap:var(--space-8);padding:0 var(--space-4) 0 var(--space-12);color:var(--color-text-sub);flex:none;font-size:var(--fs-12)}
+.pane.on .pane-h{background:var(--color-surface-high);color:var(--color-text)}
+.pane-h .st{margin-left:auto}
+.reopen{display:flex;align-items:center;justify-content:space-between;gap:var(--space-8);border-top:1px solid var(--color-line);padding:0 var(--space-12);color:var(--color-text-sub);height:48px;flex:none}
+.note{display:flex;align-items:center;gap:var(--space-8);padding:var(--space-8) var(--space-12);border-bottom:1px solid var(--color-line);color:var(--color-text-sub);overflow-wrap:anywhere;flex:none}
+.note.bad{color:var(--color-error)}
+.note .x{margin-left:auto}
+.screen{flex:1;min-width:0;min-height:0;margin:var(--space-8) 0 var(--space-8) var(--space-12);overflow:hidden}
+.div{position:absolute;z-index:2;background:transparent}
+.div:hover,.div:active{background:var(--color-line-strong)}
+.div.v{width:8px;top:0;bottom:0;margin-left:-4px;cursor:col-resize}
+.div.h{height:8px;left:0;right:0;margin-top:-4px;cursor:row-resize}
+.empty{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:var(--space-16);color:var(--color-text-sub);background:var(--color-bg)}
+/* 凡例 */
+.foot{height:32px;display:flex;align-items:center;gap:var(--space-24);padding:0 var(--space-12);background:var(--color-surface);border-top:1px solid var(--color-line);color:var(--color-text-sub);font-size:var(--fs-12);flex:none}
+.foot span.k{display:inline-flex;align-items:center;gap:var(--space-8)}
+.foot .path{margin-left:auto}
+/* フォルダ表示 */
+.folder{width:340px;flex:none;display:flex;flex-direction:column;background:var(--color-surface);border-left:1px solid var(--color-line)}
+.folder h2{margin:0;font-size:var(--fs-16);line-height:1.5}
+.fh{padding:var(--space-12) var(--space-16) var(--space-8);display:flex;flex-direction:column;gap:var(--space-4)}
+.fh .p{color:var(--color-text-sub);font-size:var(--fs-12);overflow-wrap:anywhere}
+.chk{display:inline-flex;align-items:center;gap:var(--space-8);cursor:pointer;min-height:32px;color:var(--color-text-sub);align-self:flex-start}
+.chk:hover{color:var(--color-text)}
+.chk input{appearance:none;width:16px;height:16px;margin:0;border:1px solid var(--color-line-strong);border-radius:var(--radius-4);background:var(--color-bg);display:grid;place-items:center;cursor:pointer}
+.chk input:checked{background:var(--color-action);border-color:var(--color-action)}
+.chk input:checked::after{content:"";width:8px;height:4px;border-left:2px solid var(--color-bg);border-bottom:2px solid var(--color-bg);transform:translateY(-1px) rotate(-45deg)}
+.tree{flex:1;overflow-y:auto;padding:var(--space-4) var(--space-8);border-top:1px solid var(--color-line);scrollbar-width:thin;scrollbar-color:var(--color-line) var(--color-surface)}
+.row{display:flex;align-items:center;gap:var(--space-8);width:100%;height:32px;text-align:left;padding-right:var(--space-8);white-space:nowrap}
+.row:hover{background:var(--color-surface-high)}
+.row:active{background:var(--color-line)}
+.row[aria-selected=true]{background:var(--color-line);border-color:var(--color-line-strong)}
+.row.hid{color:var(--color-text-sub)}
+.row i{width:12px;flex:none;color:var(--color-text-sub);font-style:normal}
+.acts{border-top:1px solid var(--color-line);padding:var(--space-12) var(--space-16);display:flex;flex-direction:column;gap:var(--space-8)}
+.acts .sel{color:var(--color-text-sub);font-size:var(--fs-12);overflow-wrap:anywhere}
+.acts .btn{justify-content:flex-start}
+.acts .why{color:var(--color-text-sub);font-size:var(--fs-12)}
+/* セッション開始画面 */
+.start{flex:1;min-height:0;display:flex;justify-content:center;padding:var(--space-32) 0 var(--space-16);background:var(--color-surface)}
+.form{width:720px;display:flex;flex-direction:column;min-height:0}
+.form>*{flex:none}
+.form h1{font-size:var(--fs-20);margin:0 0 var(--space-8);line-height:1.4}
+.form p{margin:0;color:var(--color-text-sub)}
+.field{margin:var(--space-24) 0 var(--space-16);display:flex;flex-direction:column;gap:var(--space-8)}
+.field .l{font-weight:700}
+.pick{display:flex;gap:var(--space-8);align-items:stretch}
+.pick output{flex:1;min-width:0;height:40px;display:flex;align-items:center;padding:0 var(--space-12);background:var(--color-bg);border:1px solid var(--color-line-strong);border-radius:var(--radius-4);overflow-wrap:anywhere}
+.pick output.none{color:var(--color-text-sub)}
+.pick output.bad{border-color:var(--color-error)}
+.msg{min-height:21px}
+.msg.bad{color:var(--color-error)}
+.go{display:flex;justify-content:flex-end;gap:var(--space-8);border-top:1px solid var(--color-line);padding-top:var(--space-16)}
+/* 閉じたセッションの一覧 */
+.form h2{font-size:var(--fs-16);margin:var(--space-24) 0 var(--space-4);line-height:1.5}
+.form .cmsg{min-height:21px;margin-bottom:var(--space-8);color:var(--color-text-sub)}
+.form .cmsg.bad{color:var(--color-error)}
+.ch,.cr{display:grid;grid-template-columns:200px minmax(0,1fr) 200px;gap:var(--space-16);align-items:center;width:100%;text-align:left;padding:0 var(--space-12)}
+.ch{height:28px;color:var(--color-text-sub);font-size:var(--fs-12);border-bottom:1px solid var(--color-line-strong)}
+.form .clist{flex:0 1 auto;min-height:0;overflow-y:auto;scrollbar-width:thin;scrollbar-color:var(--color-line) var(--color-surface)}
+.cr{height:40px;border-bottom-color:var(--color-line);border-radius:0}
+.cr span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cr .w{color:var(--color-text-sub)}
+.cr:hover{background:var(--color-surface-high)}
+.cr:active{background:var(--color-line)}
+.none-c{padding:var(--space-12);color:var(--color-text-sub)}
+/* ダイアログと通知 */
+.ov{position:fixed;inset:0;background:rgba(16,20,24,.72);display:flex;align-items:center;justify-content:center;z-index:10}
+.dlg{width:460px;background:var(--color-surface);border:1px solid var(--color-line-strong);border-radius:var(--radius-8);padding:var(--space-24)}
+.dlg h2{font-size:var(--fs-16);margin:0 0 var(--space-12)}
+.dlg p{margin:0 0 var(--space-24);color:var(--color-text-sub)}
+.dlg h3{font-size:var(--fs-14);margin:0 0 var(--space-4)}
+.dlg code{font-family:inherit;color:var(--color-text)}
+.dlg .go{border:0;padding:0}
+@media (prefers-reduced-motion:no-preference){.tab,.btn{transition:background-color .12s}}
+.appname{align-self:center;padding:0 var(--space-8);color:var(--color-text-sub)}
+.screen-main{flex:1;min-height:0;display:flex;flex-direction:column}
