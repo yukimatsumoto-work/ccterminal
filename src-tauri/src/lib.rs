@@ -1,6 +1,7 @@
 //! ccterminal の Rust 側の処理。
 
 pub mod osc;
+pub mod pty;
 
 /// アプリを起動し、終了まで待つ。
 pub fn run() {
