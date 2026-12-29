@@ -9,6 +9,7 @@ use crate::contract::{
 use crate::folder::{self, FolderError, OpenError};
 use crate::notify::{self, Message};
 use crate::pty::Size;
+use crate::record;
 use crate::sessions::{Event, Output, Place, Sessions, QUERY_WAIT};
 use crate::watch::Watch;
 use serde::de::DeserializeOwned;
@@ -39,7 +40,7 @@ pub fn sessions<R: Runtime>(app: AppHandle<R>) -> Sessions {
     let home = folder("USERPROFILE");
     let place = Place {
         settings: folder("APPDATA").join("ccterminal"),
-        records: home.join(r".claude\projects"),
+        records: record::folder(env::var_os("CLAUDE_CONFIG_DIR"), &home),
         claude: Box::new(move || Claude::find(env::var_os("PATH").as_deref(), Some(&home))),
         query_wait: QUERY_WAIT,
     };

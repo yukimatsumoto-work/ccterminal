@@ -1,4 +1,4 @@
-use ccterminal_lib::record::{find, Record};
+use ccterminal_lib::record::{find, folder, Record};
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -29,6 +29,19 @@ impl Drop for Denied<'_> {
     fn drop(&mut self) {
         icacls(self.0, &["/remove:d", "*S-1-1-0"]);
     }
+}
+
+#[test]
+fn record_folder_follows_config() {
+    let home = Path::new(r"C:\Users\利用者");
+    let default = home.join(r".claude\projects");
+    assert_eq!(folder(None, home), default);
+    // 空の値は、設定なしと同じ
+    assert_eq!(folder(Some("".into()), home), default);
+    assert_eq!(
+        folder(Some(r"D:\設定 1".into()), home),
+        Path::new(r"D:\設定 1\projects")
+    );
 }
 
 #[test]
