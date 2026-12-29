@@ -198,7 +198,7 @@ fn open_by_source() {
             } else {
                 assert_eq!((opened.tab_id, project.sessions.len()), (Some(1), 1));
                 // 番号が変わっても、分割の配置は同じセッションを指す
-                assert_eq!(project.layout.panes, [session.conversation_id.clone()]);
+                assert_eq!(project.layout.panes, [session.conversation_id.as_str()]);
                 assert_eq!(project.layout.active, session.conversation_id);
             }
         }
