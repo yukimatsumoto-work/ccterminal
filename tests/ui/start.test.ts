@@ -1,0 +1,199 @@
+import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import type { ClosedSession } from "../../src/ipc";
+import { Panes } from "../../src/panes";
+import { StartScreen } from "../../src/start";
+import { Workspace } from "../../src/workspace";
+
+type Handler = (args: Record<string, unknown>) => unknown;
+
+let host: HTMLElement;
+let workspace: Workspace;
+let screen: StartScreen;
+let handlers: Record<string, Handler>;
+let calls: [string, Record<string, unknown>][];
+const actions = { opened: vi.fn(), cancel: vi.fn() };
+
+beforeAll(() => {
+  // jsdom にない機能
+  window.matchMedia ??= () =>
+    ({ matches: false, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }) as never;
+  globalThis.ResizeObserver ??= class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+});
+
+const FOLDER = "C:\\work\\甲";
+const fail = (kind: string) => () => {
+  throw kind;
+};
+
+beforeEach(async () => {
+  vi.clearAllMocks();
+  calls = [];
+  handlers = {
+    pick_folder: () => ({ path: FOLDER }),
+    check_folder: () => null,
+    list_closed_sessions: () => ({ items: [] }),
+    start_session: () => ({ tab_id: 5, name: "セッション 1", state: "done", reason: null }),
+  };
+  mockIPC((command, args) => {
+    calls.push([command, args as Record<string, unknown>]);
+    return handlers[command]?.(args as Record<string, unknown>);
+  });
+  host = document.body.appendChild(document.createElement("div"));
+  workspace = new Workspace();
+  const panes = new Panes(document.body.appendChild(document.createElement("div")), workspace, {
+    changed: vi.fn(),
+    reopen: vi.fn(),
+  });
+  screen = new StartScreen(host, workspace, panes, actions);
+  await screen.show();
+});
+
+afterEach(() => {
+  clearMocks();
+  document.body.replaceChildren();
+});
+
+const settled = () => new Promise((done) => setTimeout(done, 5));
+const button = (label: string) => [...document.querySelectorAll("button")].find((b) => b.textContent!.includes(label))!;
+async function press(label: string): Promise<void> {
+  button(label).click();
+  await settled();
+}
+const message = () => host.querySelector(".msg")!.textContent;
+const guide = () => host.querySelector(".cmsg")!.textContent;
+const folder = () => host.querySelector("output")!.textContent;
+const count = (name: string) => calls.filter(([command]) => command === name).length;
+
+test("start_messages", async () => {
+  // 1. 未選択
+  expect([folder(), message(), button("開始").disabled]).toEqual([
+    "未選択",
+    "フォルダを選択すると、開始できます。",
+    true,
+  ]);
+  // 選択を取り消したときは、選択前のまま
+  handlers.pick_folder = () => ({ path: null });
+  await press("フォルダ選択");
+  expect([folder(), message()]).toEqual(["未選択", "フォルダを選択すると、開始できます。"]);
+
+  // 2・3. 選択したフォルダを使えない
+  handlers.pick_folder = () => ({ path: FOLDER });
+  handlers.check_folder = fail("folder_not_found");
+  await press("フォルダ選択");
+  expect([message(), button("開始").disabled]).toEqual([
+    "フォルダが見つかりません。別のフォルダを選択してください。",
+    true,
+  ]);
+  handlers.check_folder = fail("folder_denied");
+  await press("フォルダ選択");
+  expect([message(), button("開始").disabled]).toEqual([
+    "フォルダを閲覧できません。別のフォルダを選択してください。",
+    true,
+  ]);
+
+  handlers.check_folder = () => null;
+  await press("フォルダ選択");
+  expect([folder(), message(), button("開始").disabled]).toEqual([FOLDER, "開始できます。", false]);
+
+  // 4・5. Claude Code を使えない。直した後に、同じフォルダでもう一度開始できる
+  handlers.start_session = fail("cli_not_found");
+  await press("開始");
+  expect(message()).toBe("Claude Code が見つかりません。導入してから、もう一度開始してください。");
+  handlers.start_session = fail("spawn_failed");
+  await press("開始");
+  expect(message()).toBe("Claude Code を起動できません。ターミナルで claude を実行し、動作を確認してください。");
+  expect(button("開始").disabled).toBe(false);
+
+  // 開始の時点でフォルダがなくなっていたとき
+  handlers.start_session = fail("folder_not_found");
+  await press("開始");
+  expect([message(), button("開始").disabled]).toEqual([
+    "フォルダが見つかりません。別のフォルダを選択してください。",
+    true,
+  ]);
+  expect(document.querySelectorAll(".pane")).toHaveLength(0);
+  expect(actions.opened).not.toHaveBeenCalled();
+});
+
+test("start_button_locked", async () => {
+  await press("フォルダ選択");
+  let finish: (value: unknown) => void = () => {};
+  handlers.start_session = () => new Promise((done) => (finish = done));
+  button("開始").click();
+  button("開始").click();
+  await settled();
+  expect(count("start_session")).toBe(1);
+  expect(["開始", "取り消し", "フォルダ選択"].map((label) => button(label).disabled)).toEqual([true, true, true]);
+  finish({ tab_id: 5, name: "セッション 1", state: "none", reason: "old" });
+  await settled();
+  expect(actions.opened).toHaveBeenCalledTimes(1);
+  expect([workspace.project!.path, workspace.session]).toEqual([FOLDER, { tab_id: 5, name: "セッション 1" }]);
+  expect(workspace.status(5)).toEqual({ state: "none", reason: "old", alive: true });
+
+  // 次に表示したときは、前の選択が残らない
+  await screen.show();
+  expect([folder(), button("開始").disabled, button("取り消し").disabled]).toEqual(["未選択", true, false]);
+});
+
+test("closed_session_cases", async () => {
+  const closed = (name: string): ClosedSession => ({
+    conversation_id: `id-${name}`,
+    name,
+    project_name: "受注",
+    project_path: `C:\\work\\${name}`,
+    closed_at: new Date(Date.now() - 2 * 3_600_000).toISOString(),
+  });
+  let items = [closed("開いている"), closed("記録なし"), closed("移動済み")];
+  handlers.list_closed_sessions = () => ({ items });
+  const started = { result: "started", notice: null, state: "done", reason: null };
+  handlers.open_saved_session = ({ target_id, allow_fork }) => {
+    if (target_id === "id-移動済み") throw "folder_not_found";
+    if (target_id === "id-記録なし") {
+      items = items.filter(({ conversation_id }) => conversation_id !== target_id);
+      throw "record_missing";
+    }
+    if (allow_fork) return { ...started, mode: "forked", tab_id: 8, name: "開いている（分岐）" };
+    return { result: "open_elsewhere", mode: null, notice: null, tab_id: null, name: null, state: null, reason: null };
+  };
+  await screen.show();
+  const rows = () => [...host.querySelectorAll(".cr")].map((row) => row.children[1]!.textContent);
+  expect(rows()).toEqual(["開いている", "記録なし", "移動済み"]);
+  expect(host.querySelector(".cr .w")!.textContent).toMatch(/^2時間前（/);
+
+  // フォルダがない会話は、一覧に残す
+  await press("移動済み");
+  expect(guide()).toBe("フォルダが見つからないため、再開できません：C:\\work\\移動済み");
+  expect(rows()).toHaveLength(3);
+
+  // 記録が消えた会話は、一覧から消し、同じフォルダで開始できるようにする
+  await press("記録なし");
+  expect(guide()).toContain("「記録なし」は会話の記録が消えているため再開できず、一覧から消去しました。");
+  expect(rows()).toEqual(["開いている", "移動済み"]);
+  expect([folder(), button("開始").disabled]).toEqual(["C:\\work\\記録なし", false]);
+
+  // ほかのターミナルで開いている会話は、同意したときだけ分岐する
+  await press("開いている");
+  await press("取り消し"); // 開始画面の取り消しは、確認の間は無効
+  const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]');
+  expect(actions.cancel).not.toHaveBeenCalled();
+  expect(dialog()).not.toBeNull();
+  dialog()!.querySelector("button")!.click();
+  await settled();
+  expect(actions.opened).not.toHaveBeenCalled();
+  await press("開いている");
+  dialog()!.querySelectorAll("button")[1]!.click();
+  await settled();
+  expect(actions.opened).toHaveBeenCalledTimes(1);
+  expect(workspace.session).toEqual({ tab_id: 8, name: "開いている（分岐）" });
+  expect(workspace.project!.name).toBe("受注");
+  expect(document.querySelectorAll(".pane")).toHaveLength(1);
+
+  items = [];
+  await screen.show();
+  expect(host.querySelector(".clist")!.textContent).toBe("閉じたセッションなし");
+});
