@@ -163,3 +163,23 @@ test("history_flow", async () => {
   await until(SCREENS, (found) => found.some((screen) => screen.includes(`再開: ${unnamed}`)));
   expect(JSON.stringify(saved())).not.toContain("棚卸し");
 });
+
+test("closed_just_now", async () => {
+  // 番号の確認に時間がかかる間に開いても、直前に閉じたセッションが一覧に出る
+  writeFileSync(join(home.claude, "agents_delay_ms"), "1000");
+  const close = async (name: string) => {
+    const at = (await texts(TABS)).indexOf(name);
+    await app.browser.execute((at) => document.querySelectorAll<HTMLElement>(".stab .x")[at]!.click(), at);
+    await until(TABS, (found) => !found.includes(name));
+    await click(".sub > .btn");
+    await until(".start h1", (found) => found[0] === "セッション開始");
+  };
+  await close("セッション 3");
+  await until(".clist .cr span:nth-child(2)", (found) => found[0] === "セッション 3");
+  await click(".go .btn.plain");
+
+  await close("貸出一覧の修正");
+  await click(".pick .btn");
+  await until(".start h2", (found) => found[0] === "このフォルダの履歴");
+  await until(".clist .cr span:first-child", (found) => found.includes("貸出一覧の修正"));
+});

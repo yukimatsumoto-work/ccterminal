@@ -27,6 +27,8 @@ export interface StartActions {
   opened(): void;
   /** 何も開始せずに、メイン画面へ戻る。 */
   cancel(): void;
+  /** 進行中のセッションの終了が済むまで待つ。その前は、閉じたセッションが一覧にない。 */
+  closed(): Promise<unknown>;
 }
 
 /** 一覧から再開する会話。 */
@@ -180,6 +182,7 @@ export class StartScreen {
   /** 閉じたセッションの一覧。 */
   private async refresh(): Promise<void> {
     const reading = ++this.reading;
+    await this.actions.closed();
     const { items } = await ipc.listClosedSessions().catch(() => ({ items: [] }));
     if (reading !== this.reading) return;
     const rows = items.map(({ conversation_id: id, name, project_name: project, project_path: path, closed_at }) =>
@@ -193,6 +196,7 @@ export class StartScreen {
     const reading = ++this.reading;
     this.sayClosed(HISTORY_GUIDE);
     this.fillHistory(path, [], START.historyReading);
+    await this.actions.closed();
     const found = await ipc.listHistory(path).catch(() => null);
     if (reading === this.reading) this.fillHistory(path, found?.items ?? [], START.historyEmpty);
   }
