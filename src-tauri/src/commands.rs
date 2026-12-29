@@ -1,12 +1,12 @@
 //! 画面から呼ばれる命令。引数の受け取りだけを行い、処理は `sessions` などに渡す。
 
 use crate::claude::Claude;
-use crate::contract::{Error, SaveLayout, Workspace};
-use crate::sessions::{Event, Place, Sessions, QUERY_WAIT};
+use crate::contract::{Error, SaveLayout, StartSession, Started, Workspace};
+use crate::sessions::{Event, Output, Place, Sessions, QUERY_WAIT};
 use serde::de::DeserializeOwned;
 use std::env;
 use std::path::PathBuf;
-use tauri::ipc::{CommandArg, CommandItem, InvokeBody, InvokeError};
+use tauri::ipc::{Channel, CommandArg, CommandItem, InvokeBody, InvokeError, Response};
 use tauri::{AppHandle, Emitter, Runtime, State};
 
 /// 命令の引数の全体。項目名は `contract/commands.json` のとおり。
@@ -53,4 +53,20 @@ pub fn load_workspace(sessions: State<Sessions>) -> Workspace {
 #[tauri::command(async)]
 pub fn save_layout(sessions: State<Sessions>, args: Args<SaveLayout>) -> Result<(), Error> {
     sessions.save_layout(args.0.projects)
+}
+
+/// 出力を、加工しないバイト列で画面に送る。
+fn output(channel: Channel<Response>) -> Output {
+    Box::new(move |bytes| {
+        let _ = channel.send(Response::new(bytes));
+    })
+}
+
+#[tauri::command(async)]
+pub fn start_session(
+    sessions: State<Sessions>,
+    args: Args<StartSession>,
+    output: Channel<Response>,
+) -> Result<Started, Error> {
+    sessions.start(args.0, self::output(output))
 }

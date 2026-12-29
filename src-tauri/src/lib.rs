@@ -28,6 +28,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::load_workspace,
             commands::save_layout,
+            commands::start_session,
         ])
         .run(tauri::generate_context!())
         .expect("アプリの起動に失敗");
