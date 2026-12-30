@@ -151,3 +151,26 @@ fn old_version_is_none() {
         (State::None, Some(Reason::Old))
     );
 }
+
+#[test]
+fn only_open_projects() {
+    let test = Test::new(fake());
+    let (opened, other) = (test.folder("備品貸出"), test.folder("ほか"));
+    fs::create_dir(opened.join("中")).unwrap();
+    assert!(!test.sessions.has_project(&opened));
+
+    let started = test.start(&opened).unwrap();
+    assert!(test.sessions.has_project(&opened));
+    // 中と外のフォルダは、開いているプロジェクトではない
+    for folder in [
+        &opened.join("中"),
+        &opened.join(".."),
+        test.root.path(),
+        &other,
+    ] {
+        assert!(!test.sessions.has_project(folder), "{}", folder.display());
+    }
+
+    test.sessions.close(started.tab_id);
+    assert!(!test.sessions.has_project(&opened));
+}
