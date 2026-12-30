@@ -24,7 +24,7 @@ const FEATURE_ID = process.env.FEATURE_ID ?? "ccterminal";
 const PROCEDURE_ID = process.env.PROCEDURE_ID ?? (process.argv[1]?.includes("sessions16") ? "TP-04" : "TP-02");
 const EXECUTOR = process.env.EXECUTOR ?? "開発担当";
 /** 完成試験の全体で、実物を起動してよい回数。 */
-const LIMIT = 185;
+const LIMIT = 220;
 const MIN_FREE_GB = 4;
 
 /** 試験の全体を止める理由。1件の不合格とは区別する。 */
