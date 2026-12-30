@@ -118,14 +118,20 @@ export async function launch(home: Home, application = APP): Promise<Running> {
         "tauri:options": { application },
       } as WebdriverIO.Capabilities,
     });
-    return {
-      browser,
-      stop: async () => {
-        // アプリが自分で終わった後は、終了の指示が失敗する
-        await browser.deleteSession().catch(() => {});
-        await kill();
-      },
+    const stop = async () => {
+      // アプリが自分で終わった後は、終了の指示が失敗する
+      await browser.deleteSession().catch(() => {});
+      await kill();
     };
+    // 接続した直後は、画面の部品がまだないことがある
+    const ready = () => browser.execute(() => document.querySelector(".sub > .btn") !== null);
+    try {
+      await browser.waitUntil(ready, { timeout: 15_000, interval: 50, timeoutMsg: "画面の部品が表示されない" });
+    } catch (error) {
+      await stop();
+      throw error;
+    }
+    return { browser, stop };
   } catch (error) {
     await kill();
     throw error;

@@ -38,19 +38,46 @@ async function until(selector: string, accept: (found: string[]) => boolean): Pr
   let found: string[] = [];
   await app.browser
     .waitUntil(async () => accept((found = await texts(selector))), { timeout: 15_000, interval: 100 })
-    .catch(() => {
-      throw new Error(`表示されない: ${selector} ${JSON.stringify(found)}`);
+    .catch(async () => {
+      const traffic = await app.browser.execute(readTraffic, folder).catch(String);
+      throw new Error(`表示されない: ${selector} ${JSON.stringify(found)}\n通信: ${JSON.stringify(traffic)}`);
     });
 }
 
-/** Windows のフォルダ選択の画面は操作できないため、選んだ結果だけを差し替える。 */
+/**
+ * 失敗の原因を調べるための、画面と Rust の間の通信の状態。
+ * Tauri は、通信が1回失敗すると、以後は fetch を使わない経路に切り替える。その後は `choose` の差し替えが効かない。
+ */
+async function readTraffic(path: string) {
+  const { calls = [], __TAURI_INTERNALS__ } = window as any;
+  const recent = calls.slice(-20).map((call: string[]) => call.join(" "));
+  const before = calls.length;
+  const answer = await Promise.race([
+    __TAURI_INTERNALS__.invoke("check_folder", { path }).then(() => "応答あり", String),
+    new Promise((done) => setTimeout(done, 2000, "応答なし")),
+  ]);
+  return { recent, answer, route: calls.length > before ? "fetch" : "fetch 以外、または記録の開始前" };
+}
+
+/** Windows のフォルダ選択の画面は操作できないため、選んだ結果だけを差し替える。命令の名前と結果も記録する。 */
 const choose = (path: string) =>
   app.browser.execute((path) => {
     const original = window.fetch;
-    window.fetch = (input, init) =>
-      String(input).endsWith("/pick_folder")
-        ? Promise.resolve(Response.json({ path }, { headers: { "Tauri-Response": "ok" } }))
-        : original(input, init);
+    const calls: string[][] = ((window as any).calls = []);
+    window.fetch = async (input, init) => {
+      const call = [String(input).split("/").pop()!, "待ち"];
+      calls.push(call);
+      try {
+        const response = String(input).endsWith("/pick_folder")
+          ? Response.json({ path }, { headers: { "Tauri-Response": "ok" } })
+          : await original(input, init);
+        call[1] = String(response.status);
+        return response;
+      } catch (error) {
+        call[1] = String(error);
+        throw error;
+      }
+    };
   }, path);
 
 async function start(): Promise<void> {
