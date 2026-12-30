@@ -733,6 +733,13 @@ impl Sessions {
         items
     }
 
+    /// 開いているプロジェクトのフォルダかどうか。
+    pub fn has_project(&self, folder: &Path) -> bool {
+        let data = self.data();
+        let mut projects = data.settings.projects.iter();
+        projects.any(|project| model::same_folder(&project.path, folder))
+    }
+
     /// CLI を停止し、管理から外す。この後は、画面にも Windows にも知らせない。
     pub fn stop(&self, tab_id: u32) {
         let Some(live) = self.data().live.remove(&tab_id) else {

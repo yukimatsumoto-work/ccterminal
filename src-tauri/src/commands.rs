@@ -189,9 +189,19 @@ pub fn check_folder(args: Args<CheckFolder>) -> Result<(), Error> {
     Ok(folder::check(&args.0.path)?)
 }
 
+/// フォルダの表示の命令を、開いているプロジェクトに限る。
+fn check_project(sessions: &Sessions, folder: &Path) -> Result<(), Error> {
+    if sessions.has_project(folder) {
+        Ok(())
+    } else {
+        Err(Error::OutsideProject)
+    }
+}
+
 #[tauri::command(async)]
-pub fn list_folder(args: Args<ListFolder>) -> Result<Folder, Error> {
+pub fn list_folder(sessions: State<Sessions>, args: Args<ListFolder>) -> Result<Folder, Error> {
     let request = args.0;
+    check_project(&sessions, &request.project_path)?;
     let list = folder::list(
         &request.project_path,
         &request.relative_path,
@@ -208,21 +218,31 @@ pub fn list_folder(args: Args<ListFolder>) -> Result<Folder, Error> {
 }
 
 #[tauri::command(async)]
-pub fn watch_folders(watch: State<Watch>, args: Args<WatchFolders>) -> Result<(), Error> {
-    Ok(watch.set(&args.0.project_path, &args.0.folders)?)
+pub fn watch_folders(
+    sessions: State<Sessions>,
+    watch: State<Watch>,
+    args: Args<WatchFolders>,
+) -> Result<(), Error> {
+    let request = args.0;
+    // 空のときは監視の終わりで、開いているプロジェクトがないこともある
+    if !request.folders.is_empty() {
+        check_project(&sessions, &request.project_path)?;
+    }
+    Ok(watch.set(&request.project_path, &request.folders)?)
 }
 
 #[tauri::command(async)]
-pub fn open_in_explorer(args: Args<OpenPath>) -> Result<(), Error> {
-    open(&args.0, true)
+pub fn open_in_explorer(sessions: State<Sessions>, args: Args<OpenPath>) -> Result<(), Error> {
+    open(&sessions, &args.0, true)
 }
 
 #[tauri::command(async)]
-pub fn open_with_default_app(args: Args<OpenPath>) -> Result<(), Error> {
-    open(&args.0, false)
+pub fn open_with_default_app(sessions: State<Sessions>, args: Args<OpenPath>) -> Result<(), Error> {
+    open(&sessions, &args.0, false)
 }
 
-fn open(target: &OpenPath, is_folder: bool) -> Result<(), Error> {
+fn open(sessions: &Sessions, target: &OpenPath, is_folder: bool) -> Result<(), Error> {
+    check_project(sessions, &target.project_path)?;
     let start = |path: &Path| tauri_plugin_opener::open_path(path, None::<&str>).is_ok();
     folder::open(
         &target.project_path,
@@ -234,6 +254,7 @@ fn open(target: &OpenPath, is_folder: bool) -> Result<(), Error> {
         OpenError::Folder(FolderError::Outside) => Error::OutsideProject,
         OpenError::Folder(FolderError::NotFound) if is_folder => Error::FolderNotFound,
         OpenError::Folder(FolderError::NotFound) => Error::FileNotFound,
+        OpenError::Blocked => Error::FileBlocked,
         OpenError::Folder(FolderError::Denied) | OpenError::Failed => Error::OpenFailed,
     })
 }

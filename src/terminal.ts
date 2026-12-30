@@ -11,6 +11,9 @@ export interface Port {
   resize(cols: number, rows: number): void;
 }
 
+/** 改行とタブ以外の制御文字。 */
+const CONTROLS = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g;
+
 Terminal.strings.promptLabel = "ターミナルの入力欄";
 
 export class TerminalView {
@@ -38,6 +41,7 @@ export class TerminalView {
     this.terminal.onData((data) => this.input(data));
     this.terminal.onResize(({ cols, rows }) => port.resize(cols, rows));
     this.terminal.open(host);
+    host.addEventListener("paste", (event) => this.clean(event), true);
   }
 
   /** 出力の表示。表示が終わってから完了を知らせ、次の分を受け取る。 */
@@ -70,6 +74,19 @@ export class TerminalView {
   /** Claude Code の終了後は、入力を受け付けない。 */
   setAlive(alive: boolean): void {
     this.terminal.options.disableStdin = !alive;
+  }
+
+  /**
+   * 貼り付ける文字から、制御文字を取り除く。貼り付けの終わりの印を含む文字を貼り付けると、
+   * その後ろがキー入力の扱いになり、確認なしで実行されるため。含まないときは、標準の動きのまま。
+   */
+  private clean(event: ClipboardEvent): void {
+    const text = event.clipboardData?.getData("text/plain") ?? "";
+    const cleaned = text.replace(CONTROLS, "");
+    if (cleaned === text) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (cleaned) this.terminal.paste(cleaned);
   }
 
   /** 表示領域の大きさに合わせる。表示していない間は何もしない。 */

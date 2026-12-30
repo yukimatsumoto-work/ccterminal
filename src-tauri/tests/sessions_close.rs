@@ -205,7 +205,13 @@ fn stops_even_if_save_fails() {
     let test = Test::new();
     let tab = test.start(&["一つ目"]);
     let stopped = test.saved_at_stop();
-    fs::create_dir(test.settings().join("settings.json.tmp")).unwrap();
+    // 応答の後の保存が、同じ名前のファイルを書いている間は、終わるのを待つ
+    let obstacle = test.settings().join("settings.json.tmp");
+    let limit = Instant::now() + Duration::from_secs(5);
+    while let Err(error) = fs::create_dir(&obstacle) {
+        assert!(Instant::now() < limit, "{error}");
+        thread::sleep(Duration::from_millis(1));
+    }
     assert!(test.sessions.close(tab.id).listed);
     // 元の設定ファイルは残る
     assert_eq!(stopped.join().unwrap().projects.len(), 1);

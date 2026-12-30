@@ -121,6 +121,8 @@ export const START = {
 /** フォルダ表示の案内。 */
 export const FOLDER = {
   denied: "このフォルダを閲覧できません。",
+  blocked:
+    "実行できる種類のファイルのため、ここでは開きません。必要なときは、エクスプローラーから開いてください。",
   waiting: "入力待ちの間は、パス入力を使えません。",
   ended: "Claude Code の終了後は、パス入力を使えません。",
 };

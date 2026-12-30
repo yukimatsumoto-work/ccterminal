@@ -28,6 +28,8 @@ export class Pane {
   /** 起動の命令の完了。待つ間の入力は、完了してから送る。 */
   private ready: Promise<unknown> = Promise.resolve();
   private opening = false;
+  private visible = true;
+  private sight: IntersectionObserver | undefined;
   private unsentAck = false;
 
   constructor(tab: number | null, actions: { hide(tab: number): void; reopen(tab: number): void }) {
@@ -45,6 +47,14 @@ export class Pane {
       ack: () => this.ack(),
       resize: () => this.resize(),
     });
+    // xterm.js と同じ条件で使い、xterm.js が受け取った後に届くように、`view` より後に始める
+    if ("IntersectionObserver" in window) {
+      this.sight = new IntersectionObserver((entries) => {
+        this.visible = entries.at(-1)!.isIntersecting;
+        this.fit();
+      });
+      this.sight.observe(screen);
+    }
   }
 
   get size(): Size {
@@ -82,6 +92,14 @@ export class Pane {
     }
   }
 
+  /**
+   * 行と列の数を合わせる。隠れていた領域は、見えたという知らせの後に合わせる。
+   * xterm.js は隠れている間は描画を止めるため、再表示と同時に縮めると、表示位置が先頭に戻る。
+   */
+  fit(): void {
+    if (this.visible) this.view.fit();
+  }
+
   /** 表示領域の上に出す案内。null で消す。 */
   setNote(text: string | null, bad = false): void {
     this.note.hidden = text === null;
@@ -89,7 +107,7 @@ export class Pane {
     const close = el("button", { class: "x", "aria-label": "案内を閉じる", title: "案内を閉じる" }, icon("close"));
     close.addEventListener("click", () => {
       this.setNote(null);
-      this.view.fit();
+      this.fit();
     });
     this.note.replaceChildren(el("span", {}, text ?? ""), close);
   }
@@ -118,6 +136,7 @@ export class Pane {
   }
 
   dispose(): void {
+    this.sight?.disconnect();
     this.view.dispose();
     this.element.remove();
   }
@@ -233,7 +252,7 @@ export class Panes {
   /** 表示中の領域の、行と列の数を合わせる。境界の移動の間は、離すまで待つ。 */
   private fit(): void {
     if (this.dragging) return;
-    for (const pane of this.panes.values()) if (!pane.element.hidden) pane.view.fit();
+    for (const pane of this.panes.values()) if (!pane.element.hidden) pane.fit();
   }
 
   /** 幅と高さの割合を反映する。 */

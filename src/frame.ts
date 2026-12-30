@@ -113,6 +113,7 @@ export function createFrame(root: HTMLElement, actions: FrameActions) {
     actions.exit();
   });
   blockReload();
+  blockDrop();
 
   return {
     ...{ projects, sessions, split, toggle, band, panes, folder, start, footer },
@@ -146,4 +147,16 @@ function blockReload(): void {
   );
   // 標準のメニューには「最新の情報に更新」がある
   window.addEventListener("contextmenu", (event) => event.preventDefault(), true);
+}
+
+/** ファイルやリンクのドロップを防ぐ。その内容の表示に移り、作業中の画面が消えるため。 */
+function blockDrop(): void {
+  const refuse = (event: DragEvent) => {
+    // タブの並べ替えなど、受け取る部品が処理したものは除く
+    if (event.defaultPrevented) return;
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = "none";
+  };
+  window.addEventListener("dragover", refuse);
+  window.addEventListener("drop", refuse);
 }

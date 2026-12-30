@@ -129,3 +129,39 @@ fn cli_not_found() {
     fs::write(first.join("claude.exe"), "").unwrap();
     assert_eq!(find(Some(&home)), Some(first.join("claude.exe")));
 }
+
+#[test]
+fn npm_install_found() {
+    let root = TempDir::new().unwrap();
+    let make = |name: &str| -> PathBuf {
+        let folder = root.path().join(name);
+        fs::create_dir_all(&folder).unwrap();
+        folder
+    };
+    let (npm, other, home) = (make("npm"), make("1"), make("home"));
+    let real = make(r"npm\node_modules\@anthropic-ai\claude-code\bin").join("claude.exe");
+    fs::write(&real, "").unwrap();
+    let find = |folders: &[&PathBuf]| {
+        let path = env::join_paths(folders).unwrap();
+        Claude::find(Some(&path), Some(&home)).map(|found| found.program)
+    };
+
+    // 起動用のファイルがないときは、消した後の残りとみなす
+    assert_eq!(find(&[&npm]), None);
+    fs::write(npm.join("claude.cmd"), "").unwrap();
+    assert_eq!(find(&[&npm]), Some(real.clone()));
+
+    // PATH の順番を守る
+    let exe = other.join("claude.exe");
+    fs::write(&exe, "").unwrap();
+    assert_eq!(find(&[&npm, &other]), Some(real.clone()));
+    assert_eq!(find(&[&other, &npm]), Some(exe));
+
+    // 利用者のフォルダは最後
+    fs::write(make(r"home\.local\bin").join("claude.exe"), "").unwrap();
+    assert_eq!(find(&[&npm]), Some(real.clone()));
+
+    // 同じフォルダでは、Windows と同じく exe が先
+    fs::write(npm.join("claude.exe"), "").unwrap();
+    assert_eq!(find(&[&npm]), Some(npm.join("claude.exe")));
+}

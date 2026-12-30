@@ -8,6 +8,8 @@ let host: HTMLElement;
 let workspace: Workspace;
 let panes: Panes;
 let commands: [string, Record<string, unknown>][];
+/** 部品が見えているかどうかの知らせ。 */
+let sights: { target: Element; notify: (isIntersecting: boolean) => void }[];
 const actions = { changed: vi.fn(() => panes.render()), reopen: vi.fn() };
 
 beforeAll(() => {
@@ -35,6 +37,17 @@ function show(count: number, shown: number): void {
 beforeEach(() => {
   vi.clearAllMocks();
   commands = [];
+  sights = [];
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(private readonly receive: (entries: { isIntersecting: boolean }[]) => void) {}
+      observe(target: Element) {
+        sights.push({ target, notify: (isIntersecting) => this.receive([{ isIntersecting }]) });
+      }
+      disconnect() {}
+    },
+  );
   mockIPC((command, args) => void commands.push([command, args as Record<string, unknown>]));
   host = document.body.appendChild(document.createElement("div"));
   host.getBoundingClientRect = () => ({ left: 100, top: 50, width: 1000, height: 600 }) as DOMRect;
@@ -42,6 +55,7 @@ beforeEach(() => {
 
 afterEach(() => {
   clearMocks();
+  vi.unstubAllGlobals();
   document.body.replaceChildren();
 });
 
@@ -149,6 +163,25 @@ test("unsplit_keeps_session", async () => {
   workspace.unsplit(1);
   panes.render();
   expect(element(2).querySelector<HTMLElement>(".pane-h .x")!.hidden).toBe(true);
+});
+
+test("fit_waits_until_visible", () => {
+  show(2, 1);
+  const [first, second] = [1, 2].map((tab) => vi.spyOn(panes.get(tab)!.view, "fit"));
+  const see = (tab: number, visible: boolean) => {
+    for (const { target, notify } of sights) if (element(tab).contains(target)) notify(visible);
+  };
+  see(1, true);
+  see(2, false);
+  first!.mockClear();
+  workspace.split();
+  panes.render();
+  // 隠れていた領域は、見えたという知らせの後に合わせる
+  expect([first!.mock.calls.length, second!.mock.calls.length]).toEqual([1, 0]);
+  see(2, true);
+  expect(second).toHaveBeenCalledTimes(1);
+  panes.render();
+  expect(second).toHaveBeenCalledTimes(2);
 });
 
 test("click_activates", () => {

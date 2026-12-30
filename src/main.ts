@@ -37,7 +37,7 @@ const panes = new Panes(frame.panes, workspace, { changed, reopen: (tab) => void
 const tabs = new Tabs(frame, workspace, { changed, selected: () => panes.focus(), close: (tab) => void close(tab) });
 const band = new Band(frame.band, workspace);
 const restorer = new Restorer(workspace, panes, { changed, reveal });
-const start = new StartScreen(frame.start, workspace, panes, { opened: reveal, cancel: reveal });
+const start = new StartScreen(frame.start, workspace, panes, { opened: reveal, cancel: reveal, closed: () => closing });
 const folder = new FolderPanel(frame.folder, workspace, (tab, text) => {
   panes.get(tab)?.view.input(text);
   panes.focus();
@@ -91,6 +91,9 @@ function save(): Promise<void> {
   return saving;
 }
 
+/** 進行中のセッションの終了。失敗しても続ける。 */
+let closing: Promise<unknown> = Promise.resolve();
+
 async function close(tab: number): Promise<void> {
   const session = workspace.find(tab)?.session;
   if (!session || !(await confirmClose(session.name, workspace.status(tab).state))) return;
@@ -99,7 +102,9 @@ async function close(tab: number): Promise<void> {
   workspace.remove(tab);
   changed();
   panes.focus();
-  await ipc.closeSession(tab).catch(() => {});
+  const done = ipc.closeSession(tab).catch(() => {});
+  closing = Promise.all([closing, done]);
+  await done;
   panes.remove(tab);
   await save();
 }

@@ -108,6 +108,7 @@ export const ERRORS = [
   "outside_project",
   "open_failed",
   "file_not_found",
+  "file_blocked",
 ] as const;
 export type ErrorKind = (typeof ERRORS)[number];
 

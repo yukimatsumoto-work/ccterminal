@@ -45,7 +45,8 @@
     "save_failed",
     "outside_project",
     "open_failed",
-    "file_not_found"
+    "file_not_found",
+    "file_blocked"
   ],
   "commands": {
     "load_workspace": {
@@ -129,7 +130,7 @@
     "open_with_default_app": {
       "request": { "project_path": "string", "relative_path": "string" },
       "response": {},
-      "errors": ["file_not_found", "outside_project", "open_failed"]
+      "errors": ["file_not_found", "file_blocked", "outside_project", "open_failed"]
     },
     "exit_app": { "request": {}, "response": {}, "errors": [] }
   },

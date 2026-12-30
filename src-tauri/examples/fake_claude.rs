@@ -10,13 +10,14 @@
 //! - `live/`: 動作中のセッション。`projects/`: 会話の記録
 //!
 //! 入力した行による動き: `ask`（許可待ち）、`error`、`work`（Esc まで実行中）、`flood 件数KB`、
-//! `size`、`where`、`exit 終了コード`、`/exit`、`/clear`。そのほかは応答して完了する。
+//! `stream 秒数`（出力し続けてから完了。入力中の文字は最後の行に残す）、`size`、`where`、`exit 終了コード`、`/exit`、`/clear`。そのほかは応答して完了する。
 
 use serde_json::{json, Value};
 use std::ffi::c_void;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::Mutex;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use std::{env, fs, process, thread};
 use windows::Win32::Foundation::{CloseHandle, WAIT_TIMEOUT};
 use windows::Win32::System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE};
@@ -151,6 +152,32 @@ fn send(text: &str) {
     out.flush().unwrap();
 }
 
+/// `stream` の間の、入力中の文字。出力していないときは `None`。
+static TYPING: Mutex<Option<String>> = Mutex::new(None);
+
+/// 決めた秒数だけ、0.1秒ごとに1行を出し続ける。中断されたときは、知らせを送らずに終える。
+fn stream(seconds: u64, replied: bool) {
+    let end = Instant::now() + Duration::from_secs(seconds);
+    for number in 1.. {
+        thread::sleep(Duration::from_millis(100));
+        let mut typing = TYPING.lock().unwrap();
+        let Some(text) = typing.as_ref() else { return };
+        if Instant::now() < end {
+            send(&format!(
+                "\r\x1b[K出力 {number} {}\r\n{text}",
+                "0123456789".repeat(6)
+            ));
+            continue;
+        }
+        send(&format!("\r\x1b[K出力の終わり\r\n{text}"));
+        if replied {
+            send("\x1b]7501;state=done:app=claude-code\x07");
+        }
+        *typing = None;
+        return;
+    }
+}
+
 struct Session {
     home: Home,
     id: String,
@@ -223,6 +250,12 @@ impl Session {
                 }
                 send("出力の終わり\r\n");
             }
+            "stream" => {
+                *TYPING.lock().unwrap() = Some(String::new());
+                let (seconds, replied) = (value.parse().unwrap_or(0), self.replied);
+                thread::spawn(move || stream(seconds, replied));
+                return;
+            }
             "size" => {
                 let mut info = ScreenInfo::default();
                 unsafe { GetConsoleScreenBufferInfo(GetStdHandle(STDOUT), &mut info) };
@@ -280,6 +313,18 @@ impl Session {
                     continue;
                 }
                 rest = &rest[c.len_utf8()..];
+                let mut typing = TYPING.lock().unwrap();
+                if let Some(text) = typing.as_mut().filter(|_| !matches!(c, '\r' | '\x1b')) {
+                    if matches!(c, '\x08' | '\x7f') {
+                        line.pop();
+                    } else {
+                        line.push(c);
+                    }
+                    text.clone_from(&line);
+                    continue;
+                }
+                *typing = None;
+                drop(typing);
                 match c {
                     '\r' => self.line(&std::mem::take(&mut line)),
                     '\x1b' => {

@@ -46,6 +46,54 @@ function invoke(command: string, args: object = {}): Promise<unknown> {
   );
 }
 
+test("unused_commands_refused", async () => {
+  const unused: [string, object][] = [
+    ["app|version", {}],
+    ["window|title", { label: "main" }],
+    ["webview|get_all_webviews", {}],
+    ["event|emit", { event: "試験", payload: null }],
+    ["path|resolve_directory", { directory: 1 }],
+  ];
+  for (const [command, args] of unused) {
+    // 引数の誤りではなく、許可がないことによる拒否
+    expect(await invoke(`plugin:${command}`, args), command).toEqual({ refused: expect.stringMatching(/not allowed/) });
+  }
+  // 画面で使う操作。最大化は2回目で元の大きさに戻る。最小化は、操作の道具をつなぐと反映されないため、受け付けだけを確かめる
+  const used = ["toggle_maximize", "toggle_maximize", "internal_toggle_maximize", "internal_toggle_maximize", "minimize"];
+  for (const command of used) {
+    expect(await invoke(`plugin:window|${command}`, { label: "main" }), command).toEqual({ result: null });
+  }
+});
+
+test("page_policy_limits_base_and_form", async () => {
+  const found = await app.browser.execute(async () => {
+    const base = document.createElement("base");
+    base.href = "https://example.invalid/";
+    const before = document.baseURI;
+    document.head.append(base);
+    const kept = document.baseURI === before;
+    base.remove();
+
+    const blocked: string[] = [];
+    const note = (event: SecurityPolicyViolationEvent) => blocked.push(event.effectiveDirective);
+    document.addEventListener("securitypolicyviolation", note);
+    // 送信できたときも、試験中の画面を移動させない
+    const frame = document.createElement("iframe");
+    frame.name = "form-target";
+    const form = document.createElement("form");
+    form.action = "/form";
+    form.target = frame.name;
+    document.body.append(frame, form);
+    form.submit();
+    await new Promise((next) => setTimeout(next, 500));
+    document.removeEventListener("securitypolicyviolation", note);
+    frame.remove();
+    form.remove();
+    return { kept, blocked: [...new Set(blocked)].sort() };
+  });
+  expect(found).toEqual({ kept: true, blocked: ["base-uri", "form-action"] });
+});
+
 test("second_instance_exits", async () => {
   expect(windows("minimize")).toEqual({ count: 1, minimized: true });
   const second = spawn(APP, { env: home.env, stdio: "ignore" });
@@ -75,6 +123,25 @@ test("commands_reach_rust", async () => {
   expect(await invoke("check_folder", { path: project })).toEqual({ result: null });
   expect(await invoke("check_folder", { path: join(project, "ない") })).toEqual({ refused: "folder_not_found" });
   const list = { project_path: project, relative_path: "", show_hidden: true };
+  // 開いていないフォルダは、一覧、監視、表示のどれも受け付けない
+  const target = { project_path: project, relative_path: "ない" };
+  const outside = { refused: "outside_project" };
+  expect(await invoke("list_folder", list)).toEqual(outside);
+  expect(await invoke("watch_folders", { project_path: project, folders: [""] })).toEqual(outside);
+  expect(await invoke("open_in_explorer", target)).toEqual(outside);
+  expect(await invoke("open_with_default_app", target)).toEqual(outside);
+  // プロジェクトがないときの、監視の終わり
+  expect(await invoke("watch_folders", { project_path: "", folders: [] })).toEqual({ result: null });
+
+  const started = await app.browser.execute((project_path) => {
+    const { invoke, transformCallback } = (window as any).__TAURI_INTERNALS__;
+    const output = `__CHANNEL__:${transformCallback(() => {})}`;
+    return invoke("start_session", { project_path, cols: 80, rows: 24, output });
+  }, project);
+  expect(started).toMatchObject({ tab_id: 1 });
+  expect(await invoke("watch_folders", { project_path: project, folders: [""] })).toEqual({ result: null });
+  expect(await invoke("open_in_explorer", target)).toEqual({ refused: "folder_not_found" });
+  expect(await invoke("open_with_default_app", target)).toEqual({ refused: "file_not_found" });
   expect(await invoke("list_folder", list)).toEqual({
     result: {
       entries: [
@@ -84,7 +151,10 @@ test("commands_reach_rust", async () => {
     },
   });
   expect(await invoke("list_folder", { ...list, relative_path: ".." })).toEqual({ refused: "outside_project" });
-  expect(await invoke("write_input", { tab_id: 1, data: "a" })).toEqual({ refused: "session_ended" });
+  expect(await invoke("write_input", { tab_id: 2, data: "a" })).toEqual({ refused: "session_ended" });
   // 項目の名前が違う引数は、受け付けない
   expect(await invoke("check_folder", { folder: project })).toHaveProperty("refused");
+
+  expect(await invoke("close_session", { tab_id: 1 })).toHaveProperty("result");
+  expect(await invoke("list_folder", list)).toEqual(outside);
 });

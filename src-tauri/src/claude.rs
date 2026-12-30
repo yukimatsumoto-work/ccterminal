@@ -15,6 +15,9 @@ pub const TIMEOUT: Duration = Duration::from_secs(5);
 /// 状態の知らせに対応する最も古い版（詳細設計書 4.7）。
 const FIRST_SUPPORTED: Version = (2, 1, 295);
 const FILE: &str = "claude.exe";
+/// npm が PATH のフォルダに置く起動用のファイルと、そこから見た実行ファイルの場所。
+const NPM_SHIM: &str = "claude.cmd";
+const NPM_FILE: &str = r"node_modules\@anthropic-ai\claude-code\bin\claude.exe";
 /// 黒い画面を一瞬表示しないための指定。
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -72,8 +75,7 @@ impl Claude {
             // 相対パスは、作業フォルダに置かれた別のプログラムを起動するおそれがある
             .filter(|folder| folder.is_absolute())
             .chain(home.map(|home| home.join(r".local\bin")))
-            .map(|folder| folder.join(FILE))
-            .find(|file| file.is_file())?;
+            .find_map(|folder| program_in(&folder))?;
         Some(Self {
             program,
             env: Vec::new(),
@@ -131,6 +133,16 @@ impl Claude {
         let _ = child.wait();
         None
     }
+}
+
+/// フォルダにある Claude Code。npm で導入したものは、黒い画面の部品を通さずに直接起動する。
+fn program_in(folder: &Path) -> Option<PathBuf> {
+    let program = folder.join(FILE);
+    if program.is_file() {
+        return Some(program);
+    }
+    let program = folder.join(NPM_FILE);
+    (folder.join(NPM_SHIM).is_file() && program.is_file()).then_some(program)
 }
 
 fn parse_version(text: &str) -> Option<Version> {

@@ -12,7 +12,8 @@ let workspace: Workspace;
 let screen: StartScreen;
 let handlers: Record<string, Handler>;
 let calls: [string, Record<string, unknown>][];
-const actions = { opened: vi.fn(), cancel: vi.fn() };
+let closing: Promise<unknown>;
+const actions = { opened: vi.fn(), cancel: vi.fn(), closed: () => closing };
 
 beforeAll(() => {
   // jsdom にない機能
@@ -32,6 +33,7 @@ const fail = (kind: string) => () => {
 
 beforeEach(async () => {
   vi.clearAllMocks();
+  closing = Promise.resolve();
   calls = [];
   handlers = {
     pick_folder: () => ({ path: FOLDER }),
@@ -260,6 +262,31 @@ test("history_stale_result", async () => {
   answers[2]!({ items: [item("乙の会話")] });
   await settled();
   expect([heading(), names()]).toEqual(["閉じたセッション", []]);
+});
+
+test("lists_wait_for_closing", async () => {
+  // 終了の処理の間は、直前に閉じたセッションが、どちらの一覧にもまだない
+  let finish = () => {};
+  const begin = () => (closing = new Promise<void>((done) => (finish = done)));
+  handlers.list_history = () => ({ items: [item("直前の会話")] });
+
+  const before = count("list_closed_sessions");
+  begin();
+  void screen.show();
+  await settled();
+  expect(count("list_closed_sessions")).toBe(before);
+  finish();
+  await settled();
+  expect(count("list_closed_sessions")).toBe(before + 1);
+
+  // 待つ間も、開始はできる
+  begin();
+  await press("フォルダ選択");
+  expect([count("list_history"), host.querySelector(".clist")!.textContent]).toEqual([0, "履歴の読み取り中"]);
+  expect(button("開始").disabled).toBe(false);
+  finish();
+  await settled();
+  expect(names()).toEqual(["直前の会話"]);
 });
 
 test("history_reopen", async () => {
