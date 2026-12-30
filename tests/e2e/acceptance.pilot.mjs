@@ -223,8 +223,11 @@ await kit.procedure(async () => {
     return screen.step(tc, 1, "日本語の指示の送信", async () => {
       await select(first[0]);
       await screen.ask(first[0], kit.say(`次の文をそのまま返して。道具は使わない。「${text}」`, text));
-      const count = (await screen.output(first[0])).split(text).length - 1;
-      check(count >= 2, `文の表示が${count}回`);
+      // 状態の知らせは、応答の文字の表示より先に届くことがある
+      const count = await screen.until("送った文と応答の両方の表示", async () => {
+        const found = (await screen.output(first[0])).split(text).length - 1;
+        return found >= 2 && found;
+      });
       return `送った文と応答の両方に、同じ文を表示（${count}回）`;
     });
   });

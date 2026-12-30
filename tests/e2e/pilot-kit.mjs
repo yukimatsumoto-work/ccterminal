@@ -24,7 +24,7 @@ const FEATURE_ID = process.env.FEATURE_ID ?? "ccterminal";
 const PROCEDURE_ID = process.env.PROCEDURE_ID ?? (process.argv[1]?.includes("sessions16") ? "TP-04" : "TP-02");
 const EXECUTOR = process.env.EXECUTOR ?? "開発担当";
 /** 完成試験の全体で、実物を起動してよい回数。 */
-const LIMIT = 160;
+const LIMIT = 185;
 const MIN_FREE_GB = 4;
 
 /** 試験の全体を止める理由。1件の不合格とは区別する。 */
@@ -184,6 +184,10 @@ export const say = (real, fake) => (REAL ? real : fake);
 const strip = (text) => text.replace(/\s+/g, "");
 const TRUST = /trustthisfolder|Doyoutrust|Accessingworkspace/i;
 
+/** 実物の入力欄があるか。上下を線で挟まれた、「❯」で始まる行を探す。見出しは、会話が長いと画面の外に出る。 */
+export const hasInput = (rows) =>
+  rows.some((row, at) => /^[❯>]/.test(row) && /^─{10,}/.test(rows[at - 1] ?? "") && /^─{10,}/.test(rows[at + 1] ?? ""));
+
 /** 試験用の利用者のフォルダ。実物のときは、利用者のログインを使う。 */
 export function createUser() {
   const home = createHome();
@@ -278,16 +282,22 @@ export class Screen {
     return value;
   }
 
-  /** セッションの表示領域の文字。空白と折り返しを除く。 */
-  async output(name) {
-    const text = await this.browser.execute(
+  /** セッションの表示領域の、行ごとの文字。 */
+  rows(name) {
+    return this.browser.execute(
       (name) =>
-        [...document.querySelectorAll(".pane")].find(
-          (item) => item.offsetParent !== null && item.getAttribute("aria-label") === name,
-        )?.querySelector(".xterm-rows")?.textContent ?? "",
+        [
+          ...([...document.querySelectorAll(".pane")]
+            .find((item) => item.offsetParent !== null && item.getAttribute("aria-label") === name)
+            ?.querySelectorAll(".xterm-rows > div") ?? []),
+        ].map((row) => row.textContent.trim()),
       name,
     );
-    return strip(text);
+  }
+
+  /** セッションの表示領域の文字。空白と折り返しを除く。 */
+  async output(name) {
+    return strip((await this.rows(name)).join(""));
   }
 
   async state(name) {
@@ -304,9 +314,10 @@ export class Screen {
   async ready(name) {
     let trust = false;
     await this.until(`${name} の入力欄`, async () => {
-      const text = await this.output(name);
+      const rows = await this.rows(name);
+      const text = strip(rows.join(""));
       trust = TRUST.test(text);
-      return trust || (REAL ? /[❯>]/.test(text) && /ClaudeCode/i.test(text) : /(開始|再開|分岐):/.test(text));
+      return trust || (REAL ? hasInput(rows) : /(開始|再開|分岐):/.test(text));
     }, 40_000);
     if (REAL && !trust) {
       await this.browser.pause(1500);
@@ -357,7 +368,8 @@ export class Screen {
     check(!(await this.output(name)).includes(answer), "質問の前に、答えの数が画面にある");
     await this.ask(name, text);
     // 代役は考えて答えないため、質問が届いたことだけを確かめる
-    if (REAL) check((await this.output(name)).includes(answer), `答えの数 ${answer} が画面にない`);
+    // 状態の知らせは、応答の文字の表示より先に届くことがある
+    if (REAL) await this.until(`答えの数 ${answer} の表示`, async () => (await this.output(name)).includes(answer));
     return REAL ? `伝えた数 ${number}、回答 ${answer}` : "質問の送信まで";
   }
 
